@@ -1,0 +1,26 @@
+{
+  "name": "echarts-html-label",
+  "version": "0.1.0",
+  "description": "Render HTML-in-Canvas snapshots as Apache ECharts series labels with native fallback",
+  "type": "module",
+  "license": "MIT",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {"types":"./dist/index.d.ts","default":"./dist/index.js"},
+      "require": {"types":"./dist/index.d.cts","default":"./dist/index.cjs"}
+    },
+    "./browser": "./dist/echarts-html-label.global.js"
+  },
+  "unpkg": "dist/echarts-html-label.global.js",
+  "files": ["dist", "src"],
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "prepack": "npm run build"
+  },
+  "peerDependencies": {"echarts": "^6.0.0"},
+  "devDependencies": {"typescript": "6.0.3", "echarts": "6.1.0"}
+}

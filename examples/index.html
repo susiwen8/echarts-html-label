@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ECharts HTML Label · 示例</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f6f8;color:#192944;font:15px/1.6 system-ui,sans-serif}
+main{max-width:1024px;padding:clamp(18px,4vw,52px) 18px;margin:auto}
+header,nav,.tools,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,footer{justify-content:space-between}
+small{font:600 12px ui-monospace,monospace;letter-spacing:1px;color:#25615b}
+h1{font-size:clamp(23px,4vw,32px);font-weight:650;letter-spacing:-.5px;margin:6px 0 12px}
+p{margin:0 0 18px;color:#52637a}
+button{font:inherit;font-size:14px;cursor:pointer;padding:8px 13px;background:white;border:1px solid #c7d0da;color:#192944;border-radius:8px}
+button[aria-pressed=true]{background:#192944;color:white;border-color:#192944}
+button:disabled{opacity:.48;cursor:default}
+button:enabled:hover{border-color:#0c9986}
+section{border:1px solid #dce2e9;background:#fff;border-radius:16px;margin:12px 0 18px;overflow:hidden}
+.scroll{overflow-x:auto}#chart{width:100%;min-width:670px;height:385px}
+.caption{padding:20px 24px 0;font-weight:650;font-size:17px}
+.caption span{color:#627087;font-size:13px;font-weight:400;margin-left:10px}
+footer{padding:12px 24px;border-top:1px solid #e9edf2;font-size:13px;color:#52637a}
+#status{font-weight:550;color:#11675d}
+details{padding:10px 0;font-size:14px}summary{cursor:pointer;font-weight:600}
+code{font:13px/1.6 ui-monospace,monospace}
+#source{position:fixed;left:0;top:0;pointer-events:none;opacity:0}
+.badge{width:112px;height:59px;padding:6px 10px;border:1px solid #c4e4da;border-radius:11px;background:linear-gradient(115deg,#e6f7ef,#f2fafa);color:#115a50;font:600 12px/1.2 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.badge.down{background:linear-gradient(115deg,#fff0e8,#fff7ef);border-color:#f2d6c8;color:#a03c1d}
+.badge>div{display:flex;align-items:center;justify-content:space-between;gap:5px}
+.badge b{color:#162e40;font-size:18px}
+.badge span{white-space:nowrap}.badge i{width:30px;flex-shrink:1;min-width:15px;height:4px;border-radius:8px;background:#13283d16;overflow:hidden}
+.badge i:before{content:'';display:block;background:currentColor;width:var(--fill);height:100%}
+.badge>div+div{margin-top:6px;font-size:11px;line-height:15px;font-weight:500}
+</style>
+<main>
+<small>ECHARTS HTML LABEL　/　0.1.0</small>
+<h1>用 CSS 排版图表标签</h1>
+<p>切换两种标签，观察数值、环比和目标进度的排版。更新数据后可导出 PNG，检查标签是否随图表一起保存。</p>
+<header><nav aria-label="标签模式"><button id="cssMode" aria-pressed="false">HTML-in-Canvas</button><button id="richMode" aria-pressed="true">原生 rich</button></nav>
+<div class="tools"><button id="again">重复渲染</button><button id="change">更新数据</button><button id="save">导出 3× PNG</button></div></header>
+<section>
+<div class="caption">各渠道新增用户<span>单位为人 · 模拟数据</span></div>
+<div class="scroll"><div id="chart" role="img" aria-label="新增用户柱状图"></div></div>
+<footer><span id="status" role="status">正在初始化</span><span id="info"></span></footer>
+</section>
+<details open><summary>本次绘制</summary><output id="stats"></output></details>
+<details><summary>实现与限制</summary>
+<p>每张卡片使用 Flex 布局、渐变背景和 CSS 进度条。辅助画布收到 paint 后绘制卡片，再把各自的像素复制到普通 canvas，作为 <code>rich.card.backgroundColor.image</code>。标签位置仍由 ECharts 计算。图表中的卡片是位图，无法选中文字或点击内部元素。</p>
+<p>卡片固定为 112 × 59 CSS 像素，按 3 倍分辨率生成。点击「重复渲染」可检查缓存命中。演示关闭了动画，横向空间不足时可滚动。原生模式使用现有富文本展示同一组数据。浏览器不支持或绘制失败时会切换到原生模式。</p>
+</details>
+</main>
+
+<script src="../node_modules/echarts/dist/echarts.min.js"></script>
+<script src="../dist/echarts-html-label.global.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const chart=echarts.init($('chart'),null,{renderer:'canvas',devicePixelRatio:2});
+const {createHtmlLabels,supportsHtmlLabels}=EChartsHtmlLabel;
+const labels=createHtmlLabels(chart,{pixelRatio:3});
+const supported=supportsHtmlLabels();
+const names=['自然搜索','内容推荐','好友邀请','社交平台','直接访问'];
+const rows=[[[834,12,83],[658,-6,66],[920,18,92],[474,7,47],[552,-4,55]],
+            [[654,-8,65],[844,21,84],[777,-3,78],[592,15,59],[935,22,94]]];
+let index=0,version=0,html=supported;
+const delta=n=>(n>0?'+':'')+n+'%';
+function card([value,d,p]){
+ const root=document.createElement('div');
+ root.className=d>0?'badge':'badge down';
+ const line=document.createElement('div'), bar=document.createElement('div');
+ function part(parent,name,txt){const el=document.createElement(name);el.textContent=txt;parent.append(el);return el}
+ part(line,'b',value);part(line,'span',delta(d));
+ part(bar,'span','达成 '+p+'%');part(bar,'i','').style.setProperty('--fill',p+'%');
+ root.append(line,bar);return root;
+}
+
+async function update(){
+ const job=++version;
+ $('cssMode').disabled=!supported;
+ $('cssMode').setAttribute('aria-pressed',String(html));
+ $('richMode').setAttribute('aria-pressed',String(!html));
+ $('save').disabled=true;
+ $('status').textContent='准备标签…';
+ const data=rows[index];
+ const config=data.map(([value,d,p],i)=>{
+   const color=d>0?'#11675d':'#a03c1d';
+   return {name:names[i],value,metrics:[value,d,p],label:{
+     show:true,position:'top',distance:10,
+     formatter:'{val|'+value+'}  {delta|'+delta(d)+'}\n{goal|达成 '+p+'%}',
+     backgroundColor:d>0?'#e6f7ef':'#fff0e8',borderRadius:9,padding:[6,11],lineHeight:22,
+     rich:{val:{fontWeight:700,fontSize:17,color:'#162e40'},delta:{fontSize:12,color},
+     goal:{fontSize:12,color}}
+   }};
+ });
+ const option={animation:false,backgroundColor:'#ffffff',
+   grid:{top:30,left:58,right:20,bottom:50,outerBoundsMode:'none'},
+   xAxis:{type:'category',data:names,axisTick:{show:false},axisLine:{show:false},axisLabel:{margin:15,color:'#42526b',fontSize:13}},
+   yAxis:{type:'value',min:0,max:1250,interval:250,axisLabel:{color:'#65768b'},splitLine:{lineStyle:{color:'#e9edf2',type:'dashed'}}},
+   series:[{type:'bar',barMaxWidth:49,itemStyle:{color:'#466cbb',borderRadius:[6,6,0,0]},data:config}]};
+ const rule={seriesIndex:0,key:({data})=>data.metrics.join('/'),render:({data})=>card(data.metrics)};
+ const result=await labels.setOption(option,html?rule:[],{notMerge:true});
+ if(job!==version||result.mode==='cancelled')return;
+ const css=result.mode==='html';
+ if(!css && html){html=false;$('cssMode').setAttribute('aria-pressed','false');$('richMode').setAttribute('aria-pressed','true')}
+ $('chart').setAttribute('aria-label',data.map(([v,d,p],i)=>names[i]+v+'人，环比'+delta(d)+'，达成'+p+'%').join('。'));
+ $('status').textContent=css?'HTML-in-Canvas · 自动测量':!supported?'当前浏览器使用原生 rich':result.reason==='disabled'?'原生 rich':'原生 rich · '+result.reason;
+ $('info').textContent='数据组 '+(index+1)+' / 2　·　'+(css?'3× 标签位图':'ZRender 文本');
+ const cache=labels.getCacheStats();
+ $('stats').textContent='新绘制 '+result.rendered+' 张，复用 '+result.reused+' 张。缓存 '+cache.entries+' 张，估算占用 '+(cache.bytes/1048576).toFixed(2)+' MiB。'+(result.error?.message||'');
+ $('save').disabled=false;
+}
+$('again').onclick=()=>update();
+$('cssMode').onclick=()=>{html=true;update()};
+$('richMode').onclick=()=>{html=false;update()};
+$('change').onclick=()=>{index=1-index;update()};
+$('save').onclick=()=>{
+ const a=document.createElement('a');a.download='echarts-'+(html?'css':'rich')+'-3x.png';
+ a.href=chart.getDataURL({type:'png',pixelRatio:3,backgroundColor:'#fff'});a.click();
+};
+new ResizeObserver(()=>chart.resize()).observe($('chart'));
+
+window.initialRender=update();
+</script>
+</html>
