@@ -18,6 +18,7 @@
   "files": ["dist", "src"],
   "scripts": {
     "build": "node build.mjs",
+    "build:pages": "npm run build && node build-pages.mjs",
     "test": "npm run build && node --test test/*.test.mjs",
     "prepack": "npm run build"
   },

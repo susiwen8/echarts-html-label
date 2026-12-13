@@ -1,0 +1,106 @@
+* { box-sizing: border-box }
+:root {
+  --ink: #181f39;
+  --muted: #606b83;
+  --line: #e4e7f0;
+  --accent: #5048de;
+  color: var(--ink);
+  background: #f6f7fc;
+  font: 14px/1.6 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+body, p, h1, h2 { margin: 0 }
+.wrap { width: min(1120px, 92%); margin: auto }
+.row, .brand, nav, a, button, .actions, .modes, .metrics div {
+  display: flex; align-items: center; gap: 10px;
+}
+.row { justify-content: space-between }
+header { background: white; border-bottom: 1px solid var(--line) }
+header .row { min-height: 68px }
+.brand { font-size: 18px; font-weight: 700; letter-spacing: -.4px }
+.brand svg { width: 34px; height: 34px }
+small { font-size: 12px; padding: 1px 6px; border-radius: 5px; font-weight: 550 }
+.brand small { background: #efefff; color: var(--accent); letter-spacing: 0 }
+nav { gap: 26px }
+a, button {
+  gap: 7px; color: #505b74; text-decoration: none; font: inherit;
+  font-weight: 550; white-space: nowrap; cursor: pointer;
+}
+svg { width: 18px; height: 18px; stroke-linecap: round; stroke-linejoin: round }
+svg:not([fill]) { fill: none; stroke: currentColor; stroke-width: 1.9 }
+a:hover, button:enabled:hover, .notes a { color: var(--accent) }
+button { padding: 8px 15px; border: 1px solid #d9deeb; background: white; border-radius: 9px }
+button:enabled:hover { border-color: #b3b2f2 }
+button:disabled { opacity: .52; cursor: default }
+.primary { color: white; background: var(--accent); border-color: transparent }
+.primary:enabled:hover { color: white; background: #3d36be }
+.primary small { background: #ffffff26 }
+.intro { margin: 36px 0 24px; align-items: flex-end }
+h1 { font-size: 32px; letter-spacing: -.8px; line-height: 1.35; margin-bottom: 7px }
+p, #unit, .metrics { color: var(--muted) }
+section {
+  background: white; border: 1px solid #dfe3ef; border-radius: 18px;
+  box-shadow: 0 6px 24px #191e5108; overflow: hidden;
+}
+.toolbar, .caption, .metrics { padding: 0 28px }
+.toolbar { border-bottom: 1px solid var(--line) }
+#examples a { padding: 21px 3px 18px; border-bottom: 3px solid transparent; font-size: 15px }
+#examples a[aria-current] { color: var(--accent); border-color: currentColor }
+.modes { padding: 4px; border-radius: 10px; background: #f2f3f9; gap: 2px }
+.modes button { background: none; padding: 5px 14px; border: 0; font-size: 13px; border-radius: 7px }
+.modes [aria-pressed=true] { color: var(--accent); background: white; box-shadow: 0 1px 4px #20255b24 }
+.caption { margin-top: 24px }
+h2 { font-size: 18px; font-weight: 650 }
+#unit, .metrics, .notes { font-size: 13px }
+#chart { width: 100%; height: clamp(330px, 45vh, 460px) }
+.metrics { padding-block: 13px; border-top: 1px solid var(--line); background: #fbfcff }
+.metrics div { gap: 22px }
+#status { color: #33405c; font-weight: 600 }
+#status::before {
+  content: ""; display: inline-block; width: 8px; height: 8px;
+  border-radius: 50%; margin-right: 9px; background: #9ca6ba;
+}
+#status[data-mode=html]::before { background: #0ab187; box-shadow: 0 0 0 4px #e2f8f1 }
+#again { font-size: 13px; padding: 5px 12px }
+.notes { margin: 16px 2px 28px }
+#notice:not(:empty) { margin-top: 16px; color: #925210 }
+.notes a:hover { text-decoration: underline }
+
+/* HTML-in-Canvas measures these elements under document.body. */
+.tile {
+  display: grid; gap: 6px; min-width: 110px; background: #fff;
+  border: 1px solid #dfe3ef; padding: 8px 10px; border-radius: 11px;
+  font: 550 12px/1.25 system-ui, sans-serif; font-variant-numeric: tabular-nums;
+  white-space: nowrap; color: #42506c;
+}
+.tile b { font-size: 19px; color: #17213e }
+.tile em { border-radius: 5px; padding: 3px 5px; font: 650 11px system-ui; color: #007858; background: #dcf8ed }
+.tile .negative { color: #be4050; background: #ffe9eb }
+.tile i { display: block; border-radius: 3px; overflow: hidden; height: 4px; background: #eceff5 }
+.tile i::before { content: ""; display: block; background: var(--color); width: var(--progress); height: 100% }
+.tile.pie, .tile.scatter { min-width: 0; padding: 6px 10px; gap: 2px; text-align: center }
+.tile.pie b, .tile.scatter b { font-size: 15px; color: var(--color) }
+
+@media (max-width: 720px) {
+  .intro, .notes, .toolbar { flex-direction: column; align-items: flex-start }
+  .intro { gap: 16px; margin: 24px 0 18px }
+  h1 { font-size: 26px }
+  .toolbar, .caption, .metrics { padding-inline: 15px }
+  .toolbar { align-items: center; padding-bottom: 12px; gap: 12px }
+  #examples { justify-content: space-around; width: 100%; gap: 4px }
+  #examples a { font-size: 14px; padding-block: 14px 10px }
+  .metrics div { align-items: flex-start; flex-direction: column; gap: 3px }
+  .caption { flex-wrap: wrap; margin-top: 18px; gap: 0 8px }
+  h2 { font-size: 16px }
+  #chart { height: 370px }
+  .brand { font-size: 15px; gap: 6px }
+  .brand svg { width: 28px; height: 28px }
+  .brand small { display: none }
+  header .row { min-height: 56px }
+  header nav { gap: 12px; font-size: 13px }
+  .actions button { font-size: 13px; padding-inline: 11px }
+}
+@media (max-width: 420px) {
+  header nav a:first-child { display: none }
+  .metrics, #unit { font-size: 12px }
+  .tile.pie, .tile.scatter { padding: 4px 5px }
+}

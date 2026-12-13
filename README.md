@@ -2,6 +2,10 @@
 
 为 Apache ECharts 6 的 Canvas 图表添加 CSS 排版的系列数据标签。独立 TypeScript 包，提供 ESM、CommonJS、浏览器全局变量及类型声明。除宿主 ECharts 外无运行时依赖。当前为 0.1.0 预览版，未发布到 npm。
 
+[在线示例](https://susiwen8.github.io/echarts-html-label/) · [柱状图](https://susiwen8.github.io/echarts-html-label/#bar) · [环形图](https://susiwen8.github.io/echarts-html-label/#pie) · [散点图](https://susiwen8.github.io/echarts-html-label/#scatter)
+
+示例支持更新模拟数据、对比 HTML-in-Canvas 与原生 rich 标签、重复渲染查看缓存复用，以及导出 3× PNG。浏览器不支持 HTML-in-Canvas 时自动使用原生 rich 标签。
+
 ## 安装
 
 可直接从 GitHub 安装，已有 ECharts 6 时可省略 echarts@6。
@@ -122,6 +126,7 @@ npm pack
 
 - npm test 会先构建，再运行 Node 测试，使用模拟 DOM 验证生命周期、缓存、降级和异常处理。
 - 安装依赖并构建后，在浏览器打开 examples/index.html 运行交互示例。
+- 运行 `npm run build:pages` 后可打开 `_site/index.html` 预览发布版本。推送到 main 时，GitHub Actions 会运行测试，并把示例、扩展和 ECharts 一起部署到 GitHub Pages。
 - 打开 test/browser.html 运行真实浏览器检查。支持的浏览器会验证标签尺寸、PNG 像素、切换、竞争更新、饼图、散点图、SVG 和资源释放。不支持时仅检查原生回退。
 - src/index.ts 为单入口实现，build.mjs 使用 TypeScript 输出 ESM、CommonJS、全局脚本和声明文件。
 
