@@ -5,6 +5,7 @@ import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 const assets = {
   '../node_modules/echarts/dist/echarts.min.js': 'echarts.min.js',
   '../dist/echarts-html-label.global.js': 'echarts-html-label.global.js',
+  'icon.svg': 'icon.svg',
   'demo.css': 'demo.css',
   'demo.js': 'demo.js'
 };
