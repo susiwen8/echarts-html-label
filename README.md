@@ -4,6 +4,8 @@
 
 [在线示例](https://susiwen8.github.io/echarts-html-label/) · [柱状图](https://susiwen8.github.io/echarts-html-label/#bar) · [环形图](https://susiwen8.github.io/echarts-html-label/#pie) · [散点图](https://susiwen8.github.io/echarts-html-label/#scatter)
 
+点击「查看示例源码」可在图表下方阅读和复制完整的 demo.js、demo.css。切换图表时，JavaScript 面板会定位到对应的配置。
+
 示例支持更新模拟数据、对比 HTML-in-Canvas 与原生 rich 标签、重复渲染查看缓存复用，以及导出 3× PNG。浏览器不支持 HTML-in-Canvas 时自动使用原生 rich 标签。
 
 ## 安装

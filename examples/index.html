@@ -10,6 +10,8 @@
   <script defer src="../node_modules/echarts/dist/echarts.min.js"></script>
   <script defer src="../dist/echarts-html-label.global.js"></script>
   <script defer src="demo.js"></script>
+  <script defer src="source-files.js"></script>
+  <script defer src="source-viewer.js"></script>
 </head>
 <body>
 <header>
@@ -63,8 +65,26 @@
   <p id="notice" role="status"></p>
   <div class="notes row">
     <p id="note"></p>
-    <a href="https://github.com/susiwen8/echarts-html-label/blob/main/examples/demo.js"><svg viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg>查看示例源码</a>
+    <button id="toggleSource" aria-controls="sourcePanel" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg><span>查看示例源码</span></button>
   </div>
+  <section id="sourcePanel" aria-label="示例源码" hidden>
+    <div class="row source-head">
+      <div role="group" aria-label="源码文件">
+        <button data-file="demo.js" aria-pressed="true">demo.js</button>
+        <button data-file="demo.css" aria-pressed="false">demo.css</button>
+      </div>
+      <button id="copySource" aria-label="复制当前文件的完整源码">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h1"/></svg>
+        <span role="status">复制源码</span>
+      </button>
+    </div>
+    <div id="shortcuts" role="group" aria-label="定位源码">
+      <button id="chartSource"></button>
+      <button id="tileSource">标签模板</button>
+      <button id="setupSource">接入扩展</button>
+    </div>
+    <pre tabindex="0" aria-label="源码内容"><code id="sourceCode"></code></pre>
+  </section>
 </main>
 </body>
 </html>

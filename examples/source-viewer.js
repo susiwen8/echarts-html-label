@@ -1,0 +1,100 @@
+(() => {
+  const toggle = document.getElementById('toggleSource');
+  const panel = document.getElementById('sourcePanel');
+  const code = document.getElementById('sourceCode');
+  const shortcuts = document.getElementById('shortcuts');
+  const chartButton = document.getElementById('chartSource');
+  const copy = document.getElementById('copySource');
+  const copyText = copy.querySelector('span');
+  const files = panel.querySelectorAll('[data-file]');
+  let file = 'demo.js';
+  let resetCopy;
+
+  // Add lightweight highlighting without interpreting the example as HTML.
+  function highlight(line, text) {
+    const tokens = /\/\/.*|\/\*.*?\*\/|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\b(?:async|await|const|let|function|return|if|else|for|of|new|true|false|null|try|catch)\b|\b\d+(?:\.\d+)?(?:px|rem|vh|vw)?\b/g;
+    let start = 0;
+    for (const match of text.matchAll(tokens)) {
+      const value = match[0];
+      const span = document.createElement('span');
+      span.className = value.startsWith('/') ? 'comment' : /^['"]/.test(value) ? 'string'
+        : /^\d/.test(value) ? 'number' : 'keyword';
+      span.textContent = value;
+      line.append(text.slice(start, match.index), span);
+      start = match.index + value.length;
+    }
+    line.append(text.slice(start));
+  }
+
+  function locate(marker) {
+    const lines = Array.from(code.children);
+    const target = lines.find(line => line.textContent.includes(marker)) || lines[0];
+    code.querySelector('.current')?.classList.remove('current');
+    target.classList.add('current');
+    code.parentElement.scrollTop = target.offsetTop;
+    code.parentElement.scrollLeft = 0;
+  }
+
+  function showChart() {
+    const current = document.querySelector('#examples [aria-current]');
+    chartButton.textContent = current.textContent.trim() + '配置';
+    locate('// ' + chartButton.textContent);
+  }
+
+  function showFile(name) {
+    file = name;
+    for (const button of files) {
+      button.setAttribute('aria-pressed', String(button.dataset.file === file));
+    }
+    copyText.textContent = '复制源码';
+    shortcuts.hidden = file !== 'demo.js';
+    const fragment = document.createDocumentFragment();
+    const lines = exampleSources[file].split('\n');
+    lines.forEach((text, index) => {
+      const line = document.createElement('span');
+      line.className = 'source-line';
+      line.dataset.line = index + 1;
+      highlight(line, text);
+      fragment.append(line);
+      if (index < lines.length - 1) fragment.append('\n');
+    });
+    code.replaceChildren(fragment);
+    if (file === 'demo.js') showChart();
+    else locate('.tile {');
+  }
+
+  toggle.onclick = () => {
+    panel.hidden = !panel.hidden;
+    toggle.setAttribute('aria-expanded', String(!panel.hidden));
+    toggle.querySelector('span').textContent = panel.hidden ? '查看示例源码' : '收起示例源码';
+    if (panel.hidden) return;
+    showFile(file);
+    panel.scrollIntoView({ block: 'nearest' });
+  };
+  for (const button of files) {
+    button.onclick = () => showFile(button.dataset.file);
+  }
+  chartButton.onclick = showChart;
+  document.getElementById('tileSource').onclick = () => locate('function tile(');
+  document.getElementById('setupSource').onclick = () => locate('const rule =');
+  window.addEventListener('hashchange', () => {
+    if (!panel.hidden && file === 'demo.js') showChart();
+  });
+  copy.onclick = async () => {
+    const name = file;
+    clearTimeout(resetCopy);
+    try {
+      await navigator.clipboard.writeText(exampleSources[name]);
+      if (file === name) copyText.textContent = '已复制';
+    } catch {
+      if (file !== name) return;
+      const range = document.createRange();
+      range.selectNodeContents(code);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      copyText.textContent = '请手动复制';
+    }
+    resetCopy = setTimeout(() => { copyText.textContent = '复制源码'; }, 2200);
+  };
+})();

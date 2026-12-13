@@ -7,7 +7,9 @@ const assets = {
   '../dist/echarts-html-label.global.js': 'echarts-html-label.global.js',
   'icon.svg': 'icon.svg',
   'demo.css': 'demo.css',
-  'demo.js': 'demo.js'
+  'demo.js': 'demo.js',
+  'source-files.js': 'source-files.js',
+  'source-viewer.js': 'source-viewer.js'
 };
 mkdirSync('_site', { recursive: true });
 let html = readFileSync('examples/index.html', 'utf8');

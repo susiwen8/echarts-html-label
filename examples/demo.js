@@ -88,6 +88,7 @@ function makeOption(type) {
     splitLine: { lineStyle: { color: '#e4e8f2', type: 'dashed' } }
   };
   if (type === 'bar') {
+    // 柱状图配置
     const categories = {
       type: 'category', data: channels, inverse: compact,
       axisTick: { show: false }, axisLine: { show: false },
@@ -110,6 +111,7 @@ function makeOption(type) {
       ]);
     }
   } else if (type === 'pie') {
+    // 环形图配置
     const radius = Math.max(42, Math.min(chart.getHeight() * .39, chart.getWidth() / 2 - 100));
     series.radius = [radius * .66, radius];
     series.itemStyle = { borderWidth: 3, borderColor: '#fff', borderRadius: 6 };
@@ -119,6 +121,7 @@ function makeOption(type) {
       textStyle: { fontSize: radius < 92 ? 16 : 28, color: '#181f39' }
     };
   } else {
+    // 散点图配置
     option.grid = { outerBoundsMode: 'none', left: 48, right: 32, top: compact ? 68 : 88, bottom: 46 };
     option.xAxis = { ...valueAxis, min: 5000, max: 21000, interval: compact ? 4000 : 2000,
       axisLabel: { ...valueAxis.axisLabel, formatter: v => v / 1000 + 'k' } };

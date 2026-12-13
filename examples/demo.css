@@ -27,7 +27,7 @@ a, button {
 }
 svg { width: 18px; height: 18px; stroke-linecap: round; stroke-linejoin: round }
 svg:not([fill]) { fill: none; stroke: currentColor; stroke-width: 1.9 }
-a:hover, button:enabled:hover, .notes a { color: var(--accent) }
+a:hover, button:enabled:hover, #toggleSource { color: var(--accent) }
 button { padding: 8px 15px; border: 1px solid #d9deeb; background: white; border-radius: 9px }
 button:enabled:hover { border-color: #b3b2f2 }
 button:disabled { opacity: .52; cursor: default }
@@ -63,7 +63,7 @@ h2 { font-size: 18px; font-weight: 650 }
 #again { font-size: 13px; padding: 5px 12px }
 .notes { margin: 16px 2px 28px }
 #notice:not(:empty) { margin-top: 16px; color: #925210 }
-.notes a:hover { text-decoration: underline }
+#toggleSource:hover { text-decoration: underline }
 
 /* HTML-in-Canvas measures these elements under document.body. */
 .tile {
@@ -103,4 +103,45 @@ h2 { font-size: 18px; font-weight: 650 }
   header nav a:first-child { display: none }
   .metrics, #unit { font-size: 12px }
   .tile.pie, .tile.scatter { padding: 4px 5px }
+}
+
+#toggleSource { padding: 6px 0; border: 0; background: none }
+#sourcePanel { margin: -16px 0 28px; border-radius: 14px; scroll-margin-block: 64px 16px }
+.source-head { padding: 10px 18px; border-bottom: 1px solid var(--line) }
+.source-head div, #shortcuts:not([hidden]) { display: flex; gap: 6px }
+#sourcePanel button { padding: 5px 10px; font-size: 13px }
+.source-head [data-file], #shortcuts button { border: 0; background: none }
+.source-head [data-file] { font-family: ui-monospace, monospace }
+.source-head [aria-pressed=true] { color: var(--accent); background: #efefff }
+#shortcuts { padding: 6px 18px; background: #f7f8fe }
+#sourcePanel pre {
+  position: relative; margin: 0; max-height: min(54vh, 510px); overflow: auto;
+  padding: 12px 0; background: #192039; color: #e0e7ff; tab-size: 2;
+}
+#sourcePanel pre:focus-visible { outline: 2px solid #928cff; outline-offset: -2px }
+#sourceCode { display: block; width: max-content; min-width: 100%; font: 13px/1.8 ui-monospace, monospace }
+.source-line { display: inline-block; min-width: 100%; padding-right: 20px }
+.source-line::before {
+  content: attr(data-line); display: inline-block; width: 3em; margin-right: 20px;
+  color: #929dbd; text-align: right; user-select: none;
+}
+.source-line.current { background: #303962; box-shadow: inset 3px 0 #938aff }
+.source-line .comment { color: #afbdd6 }
+.source-line .string { color: #89e8cb }
+.source-line .number { color: #ffc28d }
+.source-line .keyword { color: #c6adff }
+
+@media (max-width: 520px) {
+  .source-head, #shortcuts { padding-inline: 6px }
+  #sourcePanel button { font-size: 12px; padding: 7px 6px }
+  #sourceCode { font-size: 12px }
+  .source-line::before { width: 2.4em; margin-right: 10px }
+}
+@media (max-width: 720px) {
+  #sourceCode { width: 100% }
+  .source-line {
+    position: relative; width: 100%; padding: 0 10px 0 3.3em; vertical-align: top;
+    white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  .source-line::before { position: absolute; left: 0; width: 2.4em }
 }

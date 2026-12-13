@@ -12,3 +12,10 @@ writeFileSync('dist/index.cjs',cjs);
 copyFileSync('dist/index.d.ts','dist/index.d.cts');
 writeFileSync('dist/echarts-html-label.global.js',
   '(function(exports){\n'+cjs+'\n})(globalThis.EChartsHtmlLabel = {});\n');
+
+// Bundle the actual example files as text so the viewer also works over file://.
+const files = {};
+for (const name of ['demo.js', 'demo.css']) {
+  files[name] = readFileSync('examples/' + name, 'utf8');
+}
+writeFileSync('examples/source-files.js', 'const exampleSources = ' + JSON.stringify(files) + ';\n');
