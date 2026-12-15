@@ -7,12 +7,12 @@
   const copy = document.getElementById('copySource');
   const copyText = copy.querySelector('span');
   const files = panel.querySelectorAll('[data-file]');
-  let file = 'demo.js';
+  let file = files[0].dataset.file;
   let resetCopy;
 
   // Add lightweight highlighting without interpreting the example as HTML.
   function highlight(line, text) {
-    const tokens = /\/\/.*|\/\*.*?\*\/|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\b(?:async|await|const|let|function|return|if|else|for|of|new|true|false|null|try|catch)\b|\b\d+(?:\.\d+)?(?:px|rem|vh|vw)?\b/g;
+    const tokens = /\/\/.*|\/\*.*?\*\/|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\b(?:type|interface|declare|typeof|keyof|import|as|number|string|boolean|undefined|instanceof|async|await|const|let|function|return|if|else|for|of|new|true|false|null|try|catch)\b|\b\d+(?:\.\d+)?(?:px|rem|vh|vw)?\b/g;
     let start = 0;
     for (const match of text.matchAll(tokens)) {
       const value = match[0];
@@ -47,7 +47,7 @@
       button.setAttribute('aria-pressed', String(button.dataset.file === file));
     }
     copyText.textContent = '复制源码';
-    shortcuts.hidden = file !== 'demo.js';
+    shortcuts.hidden = file === 'demo.css';
     const fragment = document.createDocumentFragment();
     const lines = exampleSources[file].split('\n');
     lines.forEach((text, index) => {
@@ -59,7 +59,7 @@
       if (index < lines.length - 1) fragment.append('\n');
     });
     code.replaceChildren(fragment);
-    if (file === 'demo.js') showChart();
+    if (file !== 'demo.css') showChart();
     else locate('.tile {');
   }
 
@@ -76,9 +76,9 @@
   }
   chartButton.onclick = showChart;
   document.getElementById('tileSource').onclick = () => locate('function tile(');
-  document.getElementById('setupSource').onclick = () => locate('const rule =');
+  document.getElementById('setupSource').onclick = () => locate('const rule');
   window.addEventListener('hashchange', () => {
-    if (!panel.hidden && file === 'demo.js') showChart();
+    if (!panel.hidden && file !== 'demo.css') showChart();
   });
   copy.onclick = async () => {
     const name = file;

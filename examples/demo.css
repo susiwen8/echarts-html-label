@@ -133,6 +133,8 @@ h2 { font-size: 18px; font-weight: 650 }
 
 @media (max-width: 520px) {
   .source-head, #shortcuts { padding-inline: 6px }
+  .source-head { flex-wrap: wrap; gap: 4px }
+  .source-head div { gap: 0 }
   #sourcePanel button { font-size: 12px; padding: 7px 6px }
   #sourceCode { font-size: 12px }
   .source-line::before { width: 2.4em; margin-right: 10px }
@@ -144,4 +146,9 @@ h2 { font-size: 18px; font-weight: 650 }
     white-space: pre-wrap; overflow-wrap: anywhere;
   }
   .source-line::before { position: absolute; left: 0; width: 2.4em }
+}
+
+@media (max-width: 380px) {
+  #copySource svg { display: none }
+  #sourcePanel .source-head button { padding-inline: 4px }
 }

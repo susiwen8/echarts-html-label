@@ -1,0 +1,12 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": ".",
+    "declaration": false,
+    "moduleDetection": "legacy",
+    "lib": ["ES2020", "DOM", "DOM.Iterable"]
+  },
+  "include": ["demo.ts"],
+  "exclude": []
+}

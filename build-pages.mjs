@@ -19,6 +19,7 @@ for (const [src, dest] of Object.entries(assets)) {
   html = html.replace('"' + src + '"', '"' + dest + '"');
 }
 writeFileSync('_site/index.html', html);
+copyFileSync('examples/demo.ts', '_site/demo.ts');
 copyFileSync('LICENSE', '_site/LICENSE');
 copyFileSync('node_modules/echarts/LICENSE', '_site/echarts-LICENSE');
 copyFileSync('node_modules/echarts/NOTICE', '_site/echarts-NOTICE');

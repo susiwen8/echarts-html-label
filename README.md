@@ -4,7 +4,7 @@
 
 [在线示例](https://susiwen8.github.io/echarts-html-label/) · [柱状图](https://susiwen8.github.io/echarts-html-label/#bar) · [环形图](https://susiwen8.github.io/echarts-html-label/#pie) · [散点图](https://susiwen8.github.io/echarts-html-label/#scatter)
 
-点击「查看示例源码」可在图表下方阅读和复制完整的 demo.js、demo.css。切换图表时，JavaScript 面板会定位到对应的配置。
+点击「查看示例源码」默认显示 TypeScript 源码 `demo.ts`，也可以查看和复制编译后的 `demo.js` 和样式 `demo.css`。切换图表时，TS 和 JS 面板会定位到相应的配置。
 
 示例支持更新模拟数据、对比 HTML-in-Canvas 与原生 rich 标签、重复渲染查看缓存复用，以及导出 3× PNG。浏览器不支持 HTML-in-Canvas 时自动使用原生 rich 标签。
 
@@ -127,7 +127,7 @@ npm pack
 ```
 
 - npm test 会先构建，再运行 Node 测试，使用模拟 DOM 验证生命周期、缓存、降级和异常处理。
-- 安装依赖并构建后，在浏览器打开 examples/index.html 运行交互示例。
+- 安装依赖并构建后，在浏览器打开 `examples/index.html` 运行交互示例。修改 `examples/demo.ts` 或样式后，运行 `npm run build` 刷新脚本和源码面板。构建会使用 ECharts 和本扩展的公开类型做严格检查。
 - 运行 `npm run build:pages` 后可打开 `_site/index.html` 预览发布版本。推送到 main 时，GitHub Actions 会运行测试，并把示例、扩展和 ECharts 一起部署到 GitHub Pages。
 - 打开 test/browser.html 运行真实浏览器检查。支持的浏览器会验证标签尺寸、PNG 像素、切换、竞争更新、饼图、散点图、SVG 和资源释放。不支持时仅检查原生回退。
 - src/index.ts 为单入口实现，build.mjs 使用 TypeScript 输出 ESM、CommonJS、全局脚本和声明文件。
