@@ -11,32 +11,52 @@ export interface UpdateOptions {
   lazyUpdate?: boolean;
   silent?: boolean;
 }
+export type LabelState = 'normal' | 'emphasis' | 'select' | 'blur';
 export interface LabelParams {
   readonly seriesIndex: number;
   readonly dataIndex: number;
   readonly name: string;
   readonly value: unknown;
   readonly data: unknown;
+  readonly state: LabelState;
+  readonly dimensionNames: readonly string[];
+  /** Values grouped by encode role, including x, y, itemName and tooltip. */
+  readonly encoded: Readonly<Record<string, readonly unknown[]>>;
 }
+export type LabelRenderer = (params: LabelParams) => HTMLElement | string | null;
 export interface LabelRule {
-  /** Index in the supplied series array. Defaults to 0. */
   seriesIndex?: number;
-  /** CSS pixels. Omit either dimension for intrinsic measurement. */
   width?: number;
   height?: number;
-  /** Return a new detached element, plain text, or null to keep the native label. */
-  render(params: LabelParams): HTMLElement | string | null;
-  /** Opt-in. Include all inputs to the rendered appearance, including theme. */
+  render: LabelRenderer;
+  states?: Partial<Record<Exclude<LabelState, 'normal'>, LabelRenderer>>;
+  /** Explicit keys allow identical items to share a bitmap. Include all external inputs. */
   key?(params: LabelParams): string | number;
+  /** Invalidate a template on changes to dependencies outside the data. */
+  version?: string | number;
+  /** Use 'auto' with a stable, pure renderer to reuse unchanged rows without a key. */
+  cache?: 'auto' | false;
   filter?(params: LabelParams): boolean;
+  visible?(params: LabelParams): boolean;
+  /** Higher scores are admitted first. Ties retain source order. */
+  priority?(params: LabelParams): number;
 }
 export interface Options {
   pixelRatio?: number;
   maxLabels?: number;
+  maxUniqueLabels?: number;
   maxCacheEntries?: number;
-  /** Maximum estimated RGBA bytes per batch and, independently, per LRU cache. */
   maxBytes?: number;
   timeoutMs?: number;
+  waitForAssets?: boolean;
+  overflowStrategy?: 'partial' | 'priority' | 'fallback';
+}
+export interface LabelIssue {
+  seriesIndex: number;
+  dataIndex: number;
+  state: LabelState;
+  reason: 'limit' | 'timeout' | 'error';
+  error: unknown;
 }
 export interface Result {
   mode: 'html' | 'native' | 'cancelled';
@@ -44,7 +64,11 @@ export interface Result {
   reused: number;
   reason?: 'disabled' | 'unsupported' | 'limit' | 'empty' | 'timeout' | 'error';
   error?: unknown;
+  /** Only present for failed or over-budget templates. */
+  issues?: LabelIssue[];
 }
+export type DataPatch = {seriesIndex: number; dataIndex: number; data: unknown}
+  | {datasetIndex: number; dataIndex: number; data: unknown};
 type Dict = Record<string, any>;
 type DrawContext = CanvasRenderingContext2D & {
   drawElementImage(el: HTMLElement, x: number, y: number, w: number, h: number): void;
@@ -55,19 +79,19 @@ interface Tile {
   height: number;
   bytes: number;
 }
-interface Pending {
+interface Task {
   box: HTMLElement;
   key?: string;
   width: number;
   height: number;
   tile?: Tile;
+  failure?: Error;
 }
 interface Target {
-  si: number;
-  di: number;
-  rule: LabelRule;
   params: LabelParams;
-  source?: Pending | Tile;
+  rule: LabelRule;
+  priority: number;
+  source?: Task | Tile;
 }
 class Limit extends Error {}
 class Timeout extends Error {}
@@ -91,52 +115,199 @@ function context(doc: Document) {
 export function supportsHtmlLabels(doc = globalThis.document): boolean {
   try { return !!doc && !!context(doc); } catch { return false; }
 }
-function collect(option: Dict, rules: LabelRule[], max: number) {
+
+function array<T>(v: T | T[] | undefined): T[] {
+  return v == null ? [] : Array.isArray(v) ? v : [v];
+}
+function headerRows(rows: unknown[][], header: unknown): number {
+  if (typeof header === 'number') return positive(header, 'sourceHeader', true);
+  if (typeof header === 'boolean') return Number(header);
+  const first = (rows[0] || []).slice(0,10).filter(v => v != null && v !== '-');
+  return Number(first.length > 0 && first.every(v => typeof v === 'string'));
+}
+function dimNames(dims: any[]): string[] {
+  return dims.map((v,i) => String(record(v) ? v.name ?? i : v ?? i));
+}
+function datasetIndex(option: Dict, s: Dict): number {
+  return s.datasetId == null ? s.datasetIndex ?? 0
+    : array<Dict>(option.dataset).findIndex(d => d.id === s.datasetId);
+}
+function axis(option: Dict, s: Dict, dir: 'x'|'y'): Dict {
+  const field = dir + 'Axis';
+  const axes = array<Dict>(option[field]);
+  const id = s[field + 'Id'];
+  return (id == null ? axes[s[field + 'Index'] ?? 0] : axes.find(a => a.id === id)) || {};
+}
+
+const cartesian = ['bar','line','scatter','effectScatter'];
+
+function defaultEncode(option: Dict, si: number, index: number, ds: Dict, names: string[]) {
   const series = sources(option);
+  const s = series[si];
+  if (s.type === 'pie') {
+    const name = names.indexOf('name');
+    const value = names.indexOf('value');
+    const itemName = name >= 0 ? name : 0;
+    return {itemName, value:value >= 0 ? value : Number(names.length > 1 && itemName === 0)};
+  }
+  const cat = (model:Dict,dir:'x'|'y') => {
+    const a = axis(option,model,dir);
+    return a.type === 'category' || (a.type == null && !!a.data);
+  };
+  const layout = (model:Dict) => model.seriesLayoutBy ?? ds.seriesLayoutBy ?? 'column';
+  const category = cat(s,'x') || cat(s,'y');
+  const ordinal = series.slice(0,si).filter(prev => prev.data == null && !prev.encode
+    && cartesian.includes(prev.type) && datasetIndex(option,prev) === index && layout(prev) === layout(s)
+    && (cat(prev,'x') || cat(prev,'y')) === category).length;
+  if (cat(s,'x')) return {x:0,y:ordinal+1,itemName:0,seriesName:ordinal+1};
+  if (cat(s,'y')) return {x:ordinal+1,y:0,itemName:0,seriesName:ordinal+1};
+  return {x:ordinal*2,y:ordinal*2+1,seriesName:[ordinal*2,ordinal*2+1]};
+}
+
+// Materialize only static sources. ECharts remains responsible for transforms and
+// unsupported series. Keep the original rows available to the template.
+function resolveSeries(option: Dict, si: number) {
+  const series = sources(option);
+  const s = series[si];
+  if (!s) return;
+  if (Array.isArray(s.data)) return {series:s, rows:s.data, names:dimNames(s.dimensions || [])};
+  if (s.data != null || (!cartesian.includes(s.type) && s.type !== 'pie')) return;
+  const index = datasetIndex(option,s);
+  const ds = array<Dict>(option.dataset)[index];
+  if (!ds || ds.transform || ds.fromDatasetIndex != null || ds.fromDatasetId != null) return;
+  const byRow = (s.seriesLayoutBy ?? ds.seriesLayoutBy) === 'row';
+  const source = ds.source;
+  let rows: any[];
+  let dims = s.dimensions ?? ds.dimensions;
+  if (Array.isArray(source) && Array.isArray(source[0])) {
+    const table = byRow ? source[0].map((_:unknown,i:number) => source.map(row => row[i])) : source;
+    const offset = headerRows(table,s.sourceHeader ?? ds.sourceHeader);
+    rows = table.slice(offset);
+    dims ??= offset === 1 ? table[0] : table[0].map((_:unknown,i:number) => String(i));
+  } else if (!byRow && Array.isArray(source) && record(source[0])) {
+    rows = source;
+    dims ??= Object.keys(source[0]);
+  } else if (!byRow && record(source)) {
+    const fields = Object.keys(source);
+    if (!fields.length || !fields.every(k => Array.isArray(source[k]))) return;
+    dims ??= fields;
+    rows = source[fields[0]].map((_:unknown,i:number) =>
+      Object.fromEntries(fields.map(k => [k,source[k][i]])));
+  } else return;
+  const names = dimNames(dims);
+  const values = rows.map(row => Array.isArray(row) ? row : names.map(k => row[k]));
+  const encode = s.encode ?? defaultEncode(option,si,index,ds,names);
+  const data = values.map(value => ({value}));
+  return {series:{...s, dimensions:dims, encode, data}, rows, names};
+}
+
+function parameters(s: Dict, names: string[], data: unknown, seriesIndex: number, dataIndex: number): LabelParams {
+  const item = s.data[dataIndex];
+  const value = record(item) ? item.value : item;
+  const values = Array.isArray(value) ? value : [value];
+  const encoded: Record<string, unknown[]> = Object.create(null);
+  for (const role of Object.keys(s.encode || {})) {
+    encoded[role] = array<string|number>(s.encode[role]).map(dim =>
+      values[typeof dim === 'number' ? dim : names.indexOf(dim)]);
+  }
+  const name = (record(item) ? item.name : undefined) ?? encoded.itemName?.[0]
+    ?? (typeof encoded.x?.[0] === 'string' ? encoded.x[0] : undefined)
+    ?? (typeof encoded.y?.[0] === 'string' ? encoded.y[0] : undefined);
+  return {seriesIndex,dataIndex,data,value,name:String(name ?? ''),state:'normal',dimensionNames:names,encoded};
+}
+
+function inViewport(option: Dict, s: Dict, p: LabelParams): boolean {
+  if (array<Dict>(option.legend).some(l => l.selected?.[s.type === 'pie' ? p.name : s.name] === false)) return false;
+  // Only prune points when explicit numeric bounds make the clipping unambiguous.
+  if (s.clip === false || !['line','scatter','effectScatter'].includes(s.type)
+      || s.stack || (s.coordinateSystem && s.coordinateSystem !== 'cartesian2d')) return true;
+  for (const dir of ['x','y'] as const) {
+    const a = axis(option,s,dir);
+    if (a.type === 'category' || a.data || s.encode?.[dir] === -1) continue;
+    const v = p.encoded[dir]?.[0] ?? (Array.isArray(p.value) ? p.value[dir === 'x' ? 0 : 1] : undefined);
+    if (typeof v !== 'number') continue;
+    if ((typeof a.min === 'number' && v < a.min) || (typeof a.max === 'number' && v > a.max)) return false;
+  }
+  return true;
+}
+
+function collect(option: Dict, rules: LabelRule[], fail: (p:LabelParams,e:unknown)=>void, rank: boolean) {
+  const series = sources(option).slice();
   const used = new Set<number>();
-  const list: Target[] = [];
+  const targets: Target[] = [];
+  const materialized = new Set<number>();
   for (const rule of rules) {
     const si = positive(rule.seriesIndex ?? 0, 'seriesIndex', true);
     if (used.has(si)) throw new TypeError('Duplicate rule for series ' + si);
     used.add(si);
     if (rule.width !== undefined) positive(rule.width, 'width');
     if (rule.height !== undefined) positive(rule.height, 'height');
-    const s = series[si];
-    if (!s || !Array.isArray(s.data)) continue;
-    for (let di = 0; di < s.data.length; ++di) {
-      const data = s.data[di];
-      if (data == null || data === '-') continue;
-      const item = record(data) ? data : undefined;
-      if ((item?.label?.show ?? s.label?.show) === false) continue;
-      const params = {seriesIndex:si, dataIndex:di, data, name:String(item?.name ?? ''),
-        value:item ? item.value : data};
-      if (rule.filter && !rule.filter(params)) continue;
-      if (list.length >= max) throw new Limit('maxLabels');
-      list.push({si,di,rule,params});
+    const resolved = resolveSeries(option,si);
+    if (!resolved) continue;
+    const {series:s, names, rows} = resolved;
+    if (s !== series[si]) materialized.add(si);
+    series[si] = s;
+    for (let di=0;di<rows.length;di++) {
+      const item = s.data[di];
+      if (item == null || item === '-') continue;
+      const params = parameters(s,names,rows[di],si,di);
+      const show = item.label?.show ?? s.label?.show;
+      try {
+        if (!inViewport(option,s,params) || rule.visible?.(params) === false || rule.filter?.(params) === false)
+          continue;
+        const value = params.encoded.value?.[0] ?? params.encoded.y?.[0] ?? params.value;
+        const priority = rule.priority?.(params) ?? (rank && typeof value === 'number' && Number.isFinite(value) ? value : 0);
+        if (!Number.isFinite(priority)) throw new TypeError('Invalid priority');
+        if (show !== false) targets.push({params,rule,priority});
+        for (const state of ['emphasis','select','blur'] as const) {
+          if (rule.states?.[state] && (item[state]?.label?.show ?? s[state]?.label?.show ?? show) !== false)
+            targets.push({params:{...params,state},rule,priority});
+        }
+      } catch (error) { fail(params,error); }
     }
   }
-  return list;
+  if (rank || rules.some(r => r.priority)) targets.sort((a,b) => b.priority-a.priority);
+  return {series,targets,materialized};
 }
-function applyTiles(option: Dict, targets: Target[]): Dict {
-  const series = sources(option).slice();
+
+function tileFor(target: Target) {
+  const source = target.source;
+  return source && ('image' in source ? source : source.tile);
+}
+
+function applyTiles(option: Dict, series: Dict[], targets: Target[], materialized: Set<number>) {
   const copied = new Set<number>();
-  for (const {si,di,source} of targets) {
-    if (!source) continue;
-    const tile = 'image' in source ? source : source.tile!;
+  for (const target of targets) {
+    const tile = tileFor(target);
+    if (!tile) continue;
+    const {seriesIndex:si,dataIndex:di,state} = target.params;
     if (!copied.has(si)) {
       series[si] = {...series[si], data:series[si].data.slice()};
       copied.add(si);
     }
     const data = series[si].data;
     const item = record(data[di]) ? data[di] : {value:data[di]};
+    const base = state === 'normal' ? item : item[state] || {};
     const {image,width,height} = tile;
-    // Only override the label box. ECharts retains position, distance, rotation and layout.
-    data[di] = {...item, label:{...item.label, show:true, formatter:'{htmlTile| }',
-      padding:0, borderWidth:0, backgroundColor:'transparent', width, height, lineHeight:height,
-      rich:{...item.label?.rich, htmlTile:{width,height,lineHeight:height,padding:0,
-        backgroundColor:{image}}}}};
+    const label = {...base.label,show:true,formatter:'{htmlTile| }',
+      padding:0,borderWidth:0,backgroundColor:'transparent',width,height,lineHeight:height,
+      rich:{...base.label?.rich,htmlTile:{width,height,lineHeight:height,padding:0,backgroundColor:{image}}}};
+    data[di] = state === 'normal' ? {...item,label} : {...item,[state]:{...base,label}};
   }
-  return {...option, series:Array.isArray(option.series) ? series : series[0]};
+  const original = sources(option);
+  // A materialized series stops consuming an auto-encode slot. Pin sibling
+  // mappings explicitly so they do not silently shift to the preceding column.
+  const datasets = new Set([...materialized].filter(i => copied.has(i)));
+  const shared = new Set([...datasets].map(i => datasetIndex(option,original[i])));
+  const next = original.map((s,i) => {
+    if (copied.has(i)) return series[i];
+    if (s.data != null || s.encode || !cartesian.includes(s.type)) return s;
+    const index = datasetIndex(option,s);
+    if (!shared.has(index)) return s;
+    datasets.add(i);
+    return {...s,encode:defaultEncode(option,i,index,array<Dict>(option.dataset)[index],[])};
+  });
+  return {datasets, option:{...option,series:Array.isArray(option.series) ? next : next[0]}};
 }
 
 function paint(canvas: HTMLCanvasElement, signal: AbortSignal, ms: number, draw: () => void) {
@@ -155,15 +326,237 @@ function paint(canvas: HTMLCanvasElement, signal: AbortSignal, ms: number, draw:
     canvas.addEventListener('paint', ready, {once:true});
     signal.addEventListener('abort', abort, {once:true});
     if (signal.aborted) abort();
+    else {
+      try { (canvas as HTMLCanvasElement & {requestPaint?():void}).requestPaint?.(); }
+      catch (error) { cleanup(); reject(error); }
+    }
   });
 }
 
+
+function asError(error: unknown) {
+  return error instanceof Error ? error : new Error(String(error));
+}
+function reason(error: unknown): LabelIssue['reason'] {
+  return error instanceof Limit ? 'limit' : error instanceof Timeout ? 'timeout' : 'error';
+}
+
+// One abort listener and timer per batch, even when there are hundreds of images.
+async function waitForAssets(doc: Document, tasks: Task[], signal: AbortSignal, ms: number) {
+  const waiting = new Set<Task>();
+  const promises: Promise<void>[] = [];
+  for (const task of tasks) {
+    const images = Array.from(task.box.querySelectorAll?.('img') ?? []);
+    if (!images.length) continue;
+    waiting.add(task);
+    promises.push(Promise.all(images.map(async img => {
+      img.loading = 'eager';
+      await img.decode();
+    })).then(() => { waiting.delete(task); }, error => {
+      if (waiting.delete(task)) task.failure = asError(error);
+    }));
+  }
+  if (doc.fonts) {
+    // Start font requests before reading FontFaceSet.ready, even for fixed boxes.
+    void tasks[0].box.offsetWidth;
+    if (doc.fonts.status === 'loading') {
+      promises.push(doc.fonts.ready.then(() => {}));
+    }
+  }
+  if (!promises.length) return;
+  let timer: ReturnType<typeof setTimeout>;
+  let stop: () => void;
+  try {
+    await Promise.race([Promise.all(promises), new Promise<void>((resolve,reject) => {
+      stop = () => reject(new Error('Cancelled'));
+      signal.addEventListener('abort',stop,{once:true});
+      timer = setTimeout(() => {
+        const error = new Timeout('Asset timeout');
+        for (const task of waiting) task.failure = error;
+        waiting.clear();
+        if (doc.fonts?.status === 'loading') reject(error);
+        else resolve();
+      },ms);
+      if (signal.aborted) stop();
+    })]);
+  } finally {
+    clearTimeout(timer!);
+    signal.removeEventListener('abort',stop!);
+  }
+}
+
+function createTask(doc: Document, rule: LabelRule, content: HTMLElement|string, key?: string): Task {
+  const box = doc.createElement('div');
+  box.setAttribute('drawable','');
+  box.style.cssText = 'position:absolute;top:0;left:0;display:grid;box-sizing:border-box;'
+    + 'margin:0;padding:0;border:0;overflow:hidden;width:max-content;height:max-content';
+  if (rule.width) box.style.width = rule.width + 'px';
+  if (rule.height) box.style.height = rule.height + 'px';
+  if (typeof content === 'string') box.textContent = content;
+  else {
+    if (content.nodeType !== 1 || content.parentNode || content.ownerDocument !== doc)
+      throw new TypeError('Return a new detached element from the chart document');
+    box.append(content);
+  }
+  return {box,key,width:rule.width ?? 0,height:rule.height ?? 0};
+}
+
+async function rasterize(doc: Document, support: NonNullable<ReturnType<typeof context>>, tasks: Task[],
+  order: Set<Task|Tile>, rejected: Set<Tile>,
+  ratio: number, budget: number, timeout: number, wait: boolean, signal: AbortSignal) {
+  const {canvas,ctx} = support;
+  canvas.setAttribute('aria-hidden','true');
+  canvas.setAttribute('data-echarts-html-label','');
+  canvas.setAttribute('inert','');
+  canvas.style.cssText = 'position:fixed;left:0;top:0;pointer-events:none;opacity:0;'
+    + 'width:1px;height:1px;display:block;margin:0;padding:0;border:0';
+  for (const task of tasks) canvas.append(task.box);
+  doc.body.append(canvas);
+  try {
+    if (wait && (doc.fonts || tasks.some(t => t.box.querySelector?.('img')))) {
+      await waitForAssets(doc,tasks,signal,timeout);
+    }
+    if (signal.aborted) return;
+    const scratchBudget = budget;
+    let maxW = 0, maxH = 0;
+    const sizes: {task:Task; w:number; h:number}[] = [];
+    // Respect priority across both cached and freshly measured bitmaps.
+    for (const task of order) {
+      if ('image' in task) {
+        if (task.bytes > budget) rejected.add(task);
+        else budget -= task.bytes;
+        continue;
+      }
+      if (task.failure) continue;
+      try {
+        if (!task.width || !task.height) {
+          const rect = task.box.getBoundingClientRect();
+          task.width ||= Math.ceil(rect.width);
+          task.height ||= Math.ceil(rect.height);
+        }
+        const w = Math.ceil(task.width*ratio), h = Math.ceil(task.height*ratio);
+        if (!(w>0 && h>0)) throw new Error('Empty HTML label');
+        const nextW = Math.max(w,maxW), nextH = Math.max(h,maxH);
+        if (w*h*4 > budget || nextW*nextH*4 > scratchBudget
+            || Math.max(w,h) > 8192) throw new Limit('Bitmap budget');
+        maxW = nextW;
+        maxH = nextH;
+        budget -= w*h*4;
+        sizes.push({task,w,h});
+      } catch (error) { task.failure = asError(error); }
+    }
+    if (!sizes.length) return;
+    canvas.width = maxW;
+    canvas.height = maxH;
+    canvas.style.width = Math.ceil(maxW/ratio)+'px';
+    canvas.style.height = Math.ceil(maxH/ratio)+'px';
+    await paint(canvas,signal,timeout,() => {
+      for (const {task,w,h} of sizes) {
+        try {
+          ctx.clearRect(0,0,w,h);
+          ctx.drawElementImage(task.box,0,0,w,h);
+          const image = doc.createElement('canvas');
+          image.width = w;
+          image.height = h;
+          const copy = image.getContext('2d');
+          if (!copy) throw new Error('Cannot create label bitmap');
+          copy.drawImage(canvas,0,0,w,h,0,0,w,h);
+          task.tile = {image,width:task.width,height:task.height,bytes:w*h*4};
+        } catch (error) { task.failure = asError(error); }
+      }
+    });
+  } catch (error) {
+    for (const task of tasks) task.failure ??= asError(error);
+  } finally {
+    canvas.remove();
+    canvas.width = canvas.height = 0;
+  }
+}
+
+// Copy just the modified arrays. Patches use row indices excluding the header.
+function patchRows(base: Dict, patches: readonly DataPatch[]) {
+  const option = {...base};
+  const writers = new Map<string,(row:number,data:unknown)=>void>();
+  for (const patch of patches) {
+    const dataset = 'datasetIndex' in patch;
+    const field = dataset ? 'dataset' : 'series';
+    const index = positive(dataset ? patch.datasetIndex : patch.seriesIndex,field,true);
+    const id = field + index;
+    let write = writers.get(id);
+    if (!write) {
+      const group = array<Dict>(option[field]).slice();
+      const model = group[index];
+      if (!model || (dataset && model.transform)) throw new TypeError('Unknown or derived data source');
+      group[index] = {...model};
+      option[field] = Array.isArray(base[field]) ? group : group[0];
+      write = createWriter(base,group[index],dataset,index);
+      writers.set(id,write);
+    }
+    write(positive(patch.dataIndex,'dataIndex',true),patch.data);
+  }
+  return option;
+}
+
+function createWriter(base: Dict, model: Dict, dataset: boolean, index: number) {
+  const key = dataset ? 'source' : 'data';
+  const source = model[key];
+  const consumers = dataset ? sources(base).filter(s=>s.data==null && datasetIndex(base,s)===index) : [];
+  if (!consumers.length) consumers.push({});
+  const layouts = consumers.map(s=>s.seriesLayoutBy ?? model.seriesLayoutBy ?? 'column');
+  if (layouts.some(layout=>layout!==layouts[0])) throw new TypeError('Ambiguous seriesLayoutBy');
+  const byRow = dataset && layouts[0] === 'row';
+  if (dataset && record(source)) {
+    const fields = Object.keys(source);
+    if (!fields.length || !fields.every(k => Array.isArray(source[k]))) throw new TypeError('Invalid columns');
+    const columns = model.source = Object.fromEntries(fields.map(k=>[k,source[k].slice()]));
+    return (row:number,data:unknown) => {
+      if (!record(data) || !fields.every(k=>Object.prototype.hasOwnProperty.call(data,k)))
+        throw new TypeError('Provide a complete object row');
+      if (fields.some(k=>row>=columns[k].length)) throw new RangeError('dataIndex');
+      for (const k of fields) columns[k][row] = data[k];
+    };
+  }
+  if (!Array.isArray(source)) throw new TypeError('Expected array data');
+  let offset = 0;
+  if (dataset && Array.isArray(source[0])) {
+    const first = byRow ? source.map(col=>col[0]) : source[0];
+    const offsets = consumers.map(s=>headerRows([first],s.sourceHeader ?? model.sourceHeader));
+    offset = offsets[0];
+    if (offsets.some(v=>v!==offset)) throw new TypeError('Ambiguous sourceHeader');
+  }
+  if (byRow) {
+    const columns = model.source = source.map(col=>col.slice());
+    return (row:number,data:unknown) => {
+      if (!Array.isArray(data) || data.length!==columns.length) throw new TypeError('Provide a complete array row');
+      if (columns.some(col=>row+offset>=col.length)) throw new RangeError('dataIndex');
+      columns.forEach((col,i)=>{col[row+offset]=data[i];});
+    };
+  }
+  const rows = model[key] = source.slice();
+  return (row:number,data:unknown) => {
+    if (row+offset>=rows.length) throw new RangeError('dataIndex');
+    rows[row+offset] = data;
+  };
+}
+
+// Automatic reuse is conservative. Non-JSON values are rendered afresh.
+function fingerprint(value: unknown): string | undefined {
+  try {
+    return JSON.stringify(value,(_key,v) => {
+      if (typeof v === 'function' || typeof v === 'symbol' || (typeof v === 'number' && !Number.isFinite(v))
+          || (record(v) && Object.getPrototypeOf(v) !== Object.prototype && Object.getPrototypeOf(v) !== null))
+        throw new Error('Not plain data');
+      return v;
+    });
+  } catch { return undefined; }
+}
+
 export function createHtmlLabels(chart: Chart, options: Options = {}) {
-  const max = positive(options.maxLabels ?? 200, 'maxLabels', true);
-  const entries = positive(options.maxCacheEntries ?? 128, 'maxCacheEntries', true);
+  const max = positive(options.maxLabels ?? 5000, 'maxLabels', true);
+  const entries = positive(options.maxCacheEntries ?? 512, 'maxCacheEntries', true);
   const budget = positive(options.maxBytes ?? 32 * 1024 * 1024, 'maxBytes');
   const timeout = positive(options.timeoutMs ?? 2500, 'timeoutMs');
-  const ratio = options.pixelRatio ?? Math.min(3, globalThis.devicePixelRatio || 1);
+  let ratio = options.pixelRatio ?? Math.min(3, globalThis.devicePixelRatio || 1);
   if (!Number.isFinite(ratio) || ratio <= 0 || ratio > 8) throw new RangeError('pixelRatio');
   let active: AbortController | undefined;
   let disposed = false;
@@ -183,13 +576,66 @@ export function createHtmlLabels(chart: Chart, options: Options = {}) {
   }
   function clearCache() {
     active?.abort();
+    staged = undefined;
+    invalidate();
+  }
+
+  const unique = positive(options.maxUniqueLabels ?? 512,'maxUniqueLabels',true);
+  const atomic = options.overflowStrategy === 'fallback';
+  const renderIds = new WeakMap<LabelRenderer,number>();
+  let nextId = 0;
+  let last: {option:Dict; rules:LabelRule[]} | undefined;
+  let staged: Dict | undefined;
+  let previousDatasets = new Set<number>();
+  let environment = '';
+  let fontSet: FontFaceSet | undefined;
+  function invalidate() {
     lru.clear();
     bytes = 0;
   }
+  function checkEnvironment(doc: Document) {
+    if (doc.fonts !== fontSet) {
+      fontSet?.removeEventListener('loadingdone',invalidate);
+      fontSet?.removeEventListener('loadingerror',invalidate);
+      fontSet = doc.fonts;
+      fontSet?.addEventListener('loadingdone',invalidate);
+      fontSet?.addEventListener('loadingerror',invalidate);
+      invalidate();
+    }
+    const win = doc.defaultView;
+    ratio = options.pixelRatio ?? Math.min(3,win?.devicePixelRatio || 1);
+    const signature = JSON.stringify([ratio,win?.innerWidth,win?.innerHeight,
+      win?.matchMedia?.('(prefers-color-scheme: dark)').matches,
+      ...[doc.documentElement,doc.body,chart.getDom?.()].map(el =>
+        [el?.className,el?.lang,el?.dir,el?.getAttribute?.('style'),el?.getAttribute?.('data-theme')])]);
+    if (signature !== environment) {
+      invalidate();
+      environment = signature;
+    }
+  }
+
+  function cacheKey(rule: LabelRule, params: LabelParams, render: LabelRenderer) {
+    if (rule.cache === false) return;
+    const prefix = [params.seriesIndex,params.state,rule.width,rule.height,rule.version];
+    if (rule.key) {
+      const id = rule.key(params);
+      if (typeof id !== 'string' && !Number.isFinite(id)) throw new TypeError('Invalid cache key');
+      return JSON.stringify([...prefix,'key',id]);
+    }
+    if (rule.cache !== 'auto') return;
+    if (!renderIds.has(render)) renderIds.set(render,++nextId);
+    return fingerprint([...prefix,'auto',renderIds.get(render),params]);
+  }
 
   async function prepare(option: Dict, rules: LabelRule[], signal: AbortSignal) {
-    const native = (reason: Result['reason']) => ({
-      option, result:{mode:'native',rendered:0,reused:0,reason} as Result
+    const issues: LabelIssue[] = [];
+    function fail(p:LabelParams,error:unknown) {
+      const {seriesIndex,dataIndex,state} = p;
+      issues.push({seriesIndex,dataIndex,state,reason:reason(error),error});
+    }
+    const native = (why: Result['reason']) => ({
+      option, datasets:new Set<number>(), result:{mode:'native',rendered:0,reused:0,reason:why,
+        ...(issues.length ? {issues,error:issues[0].error} : {})} as Result
     });
     if (!rules.length) return native('disabled');
     const doc = chart.getDom?.()?.ownerDocument ?? globalThis.document;
@@ -197,134 +643,133 @@ export function createHtmlLabels(chart: Chart, options: Options = {}) {
     if (!doc?.body || (type && type !== 'canvas')) return native('unsupported');
     const support = context(doc);
     if (!support) return native('unsupported');
-    const {canvas,ctx} = support;
-    const targets = collect(option,rules,max);
-    const queued = new Map<string,Pending>();
-    const pending: Pending[] = [];
-    const hits = new Set<Tile>();
-    let total = 0;
+    checkEnvironment(doc);
+    const {series,targets,materialized} = collect(option,rules,fail,options.overflowStrategy === 'priority');
+    const queued = new Map<string,Task>();
+    const pending: Task[] = [];
+    const order = new Set<Task|Tile>();
+    const rejected = new Set<Tile>();
+    const admitted = new Set<string>();
+
     for (const target of targets) {
-      const {rule,params,si} = target;
-      let key: string | undefined;
-      if (rule.key) {
-        const id = rule.key(params);
-        if (typeof id !== 'string' && !Number.isFinite(id)) throw new TypeError('Invalid cache key');
-        key = JSON.stringify([si,rule.width,rule.height,id]);
-        const hit = lru.get(key);
-        if (hit) {
-          cache(key,hit);
-          hits.add(hit);
-          target.source = hit;
-          continue;
-        }
-        const existing = queued.get(key);
-        if (existing) { target.source = existing; continue; }
-      }
-      const content = rule.render(params);
-      if (content === null) continue;
-      const box = doc.createElement('div');
-      box.setAttribute('drawable','');
-      box.style.cssText = 'position:absolute;top:0;left:0;display:grid;box-sizing:border-box;'
-        + 'margin:0;padding:0;border:0;overflow:hidden;width:max-content;height:max-content';
-      if (rule.width) box.style.width = rule.width + 'px';
-      if (rule.height) box.style.height = rule.height + 'px';
-      if (typeof content === 'string') box.textContent = content;
-      else {
-        if (content.nodeType !== 1 || content.parentNode || content.ownerDocument !== doc)
-          throw new TypeError('Return a new detached element from the chart document');
-        box.append(content);
-      }
-      const task: Pending = {box,key,width:rule.width ?? 0,height:rule.height ?? 0};
-      pending.push(task);
-      if (key !== undefined) queued.set(key,task);
-      target.source = task;
-    }
-    const count = targets.filter(t => t.source).length;
-    if (!count) return native('empty');
-    for (const hit of hits) total += hit.bytes;
-    if (pending.length) {
-      canvas.setAttribute('aria-hidden','true');
-      canvas.setAttribute('data-echarts-html-label','');
-      canvas.setAttribute('inert','');
-      canvas.style.cssText = 'position:fixed;left:0;top:0;pointer-events:none;opacity:0;'
-        + 'width:1px;height:1px;display:block;margin:0;padding:0;border:0';
-      canvas.append(...pending.map(p => p.box));
-      doc.body.append(canvas);
+      const {rule,params} = target;
+      if (signal.aborted) break;
+      if (atomic && issues.length) return native(issues[0].reason);
       try {
-        // One DOM write batch followed by one read batch. Never interleave draw and layout.
-        let maxW = 0, maxH = 0;
-        const sizes = pending.map(p => {
-          if (!p.width || !p.height) {
-            const rect = p.box.getBoundingClientRect();
-            p.width ||= Math.ceil(rect.width);
-            p.height ||= Math.ceil(rect.height);
+        const row = params.seriesIndex + '/' + params.dataIndex;
+        if (admitted.size >= max && !admitted.has(row)) throw new Limit('maxLabels');
+        const render = params.state === 'normal' ? rule.render : rule.states![params.state]!;
+        const key = cacheKey(rule,params,render);
+        if (key !== undefined) {
+          const hit = lru.get(key);
+          if (hit) {
+            order.add(hit);
+            cache(key,hit);
+            admitted.add(row);
+            target.source = hit;
+            continue;
           }
-          const w = Math.ceil(p.width*ratio), h = Math.ceil(p.height*ratio);
-          if (!w || !h) throw new Error('Empty HTML label');
-          maxW = Math.max(w,maxW);
-          maxH = Math.max(h,maxH);
-          total += w*h*4;
-          if (total > budget || maxW*maxH*4 > budget || Math.max(w,h)>8192)
-            throw new Limit('Bitmap budget');
-          return {w,h};
-        });
-        canvas.width = maxW;
-        canvas.height = maxH;
-        canvas.style.width = Math.ceil(maxW/ratio)+'px';
-        canvas.style.height = Math.ceil(maxH/ratio)+'px';
-        await paint(canvas, signal, timeout, () => {
-          pending.forEach((p,i) => {
-            const {w,h} = sizes[i];
-            ctx.clearRect(0,0,w,h);
-            ctx.drawElementImage(p.box,0,0,w,h);
-            const image = doc.createElement('canvas');
-            image.width = w;
-            image.height = h;
-            const copy = image.getContext('2d');
-            if (!copy) throw new Error('Cannot create label bitmap');
-            copy.drawImage(canvas,0,0,w,h,0,0,w,h);
-            p.tile = {image,width:p.width,height:p.height,bytes:w*h*4};
-          });
-        });
-        if (!signal.aborted) for (const p of pending) {
-          if (p.key !== undefined) cache(p.key,p.tile!);
+          const existing = queued.get(key);
+          if (existing) {
+            admitted.add(row);
+            target.source = existing;
+            continue;
+          }
         }
-      } finally {
-        canvas.remove();
-        canvas.width = 0;
-        canvas.height = 0;
-      }
+        if (pending.length >= unique) throw new Limit('maxUniqueLabels');
+        const content = render(params);
+        if (content === null) continue;
+        const task = createTask(doc,rule,content,key);
+        pending.push(task);
+        order.add(task);
+        if (key !== undefined) queued.set(key,task);
+        admitted.add(row);
+        target.source = task;
+      } catch (error) { fail(params,error); }
     }
-    return {option:applyTiles(option,targets),
-      result:{mode:'html',rendered:pending.length,reused:count-pending.length} as Result};
+    if (atomic && issues.length) return native(issues[0].reason);
+    if (!signal.aborted && pending.length) {
+      await rasterize(doc,support,pending,order,rejected,ratio,budget,timeout,options.waitForAssets !== false,signal);
+    }
+    let count = 0;
+    for (const target of targets) {
+      const task = target.source;
+      if (task && 'image' in task && rejected.has(task)) {
+        target.source = undefined;
+        fail(target.params,new Limit('Bitmap budget'));
+      }
+      if (task && 'failure' in task && task.failure) fail(target.params,task.failure);
+      if (tileFor(target)) count++;
+    }
+    if (!count || (atomic && issues.length)) return native(issues[0]?.reason ?? 'empty');
+    let rendered = 0;
+    if (!signal.aborted) for (const task of pending) {
+      if (!task.tile) continue;
+      rendered++;
+      if (task.key !== undefined) cache(task.key,task.tile);
+    }
+    const {option:applied,datasets} = applyTiles(option,series,targets,materialized);
+    const result: Result = {mode:'html',rendered,reused:count-rendered};
+    if (issues.length) result.issues = issues;
+    return {option:applied,datasets,result};
   }
 
-  async function setOption(option: object, rules: LabelRule | LabelRule[] = [],
-    opts?: UpdateOptions): Promise<Result> {
+  async function submit(option: object, rules: LabelRule | LabelRule[], opts?: UpdateOptions): Promise<Result> {
     if (disposed || chart.isDisposed?.()) throw new Error('Disposed');
     active?.abort();
     const job = new AbortController();
     active = job;
     try {
-      let prepared: {option: object; result: Result};
+      const list = Array.isArray(rules) ? rules : [rules];
+      let prepared: {option:Dict; datasets:Set<number>; result:Result};
       try {
-        prepared = await prepare(option,Array.isArray(rules) ? rules : [rules],job.signal);
+        prepared = await prepare(option,list,job.signal);
       } catch (error) {
-        prepared = {option,result:{mode:'native', rendered:0,reused:0,error,
-          reason:error instanceof Limit ? 'limit' : error instanceof Timeout ? 'timeout' : 'error'}};
+        prepared = {option,datasets:new Set(),result:{mode:'native',rendered:0,reused:0,error,reason:reason(error)}};
       }
       if (job.signal.aborted || disposed || chart.isDisposed?.())
         return {mode:'cancelled',rendered:0,reused:0};
-      // ECharts errors belong to the caller. Do not retry a partially applied setOption.
-      chart.setOption(prepared.option,opts);
+      let next = prepared.option;
+      if (!opts?.notMerge && previousDatasets.size && next.series) {
+        // Clear the generated series.data on merge when switching back to dataset.
+        const series = sources(next).map((s,i) => previousDatasets.has(i)
+          ? {data:null,dimensions:null,encode:null,...s} : s);
+        next = {...next,series:Array.isArray(next.series) ? series : series[0]};
+      }
+      // A failed chart commit must not become the base of later patches.
+      chart.setOption(next,opts);
+      last = {option,rules:list};
+      previousDatasets = prepared.datasets;
       return prepared.result;
     } finally {
       if (active === job) active = undefined;
     }
   }
+
+  function setOption(option: object, rules: LabelRule | LabelRule[] = [], opts?: UpdateOptions) {
+    staged = undefined;
+    return submit(option,rules,opts);
+  }
+
+  async function updateData(patches: readonly DataPatch[], opts?: UpdateOptions) {
+    if (disposed) throw new Error('Disposed');
+    if (!last) throw new Error('Call setOption before updateData');
+    // Coalesce consecutive patches, including updates delivered before the first paint.
+    const next = patchRows(staged ?? last.option,patches);
+    staged = next;
+    try { return await submit(next,last.rules,opts); }
+    finally { if (staged === next) staged = undefined; }
+  }
+
   return {
-    setOption, clearCache,
+    setOption, updateData, clearCache,
     getCacheStats: () => ({entries:lru.size, bytes}),
-    dispose() { disposed = true; clearCache(); }
+    dispose() {
+      disposed = true;
+      last = undefined;
+      fontSet?.removeEventListener('loadingdone',invalidate);
+      fontSet?.removeEventListener('loadingerror',invalidate);
+      clearCache();
+    }
   };
 }

@@ -2,6 +2,7 @@
 declare const echarts: typeof import('echarts');
 declare const EChartsHtmlLabel: typeof import('echarts-html-label');
 type EChartsOption = import('echarts').EChartsOption;
+type LabelRenderer = import('echarts-html-label').LabelRenderer;
 type LabelRule = import('echarts-html-label').LabelRule;
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -11,7 +12,7 @@ const { createHtmlLabels, supportsHtmlLabels } = EChartsHtmlLabel;
 const labels = createHtmlLabels(chart, { pixelRatio: 3 });
 const supported = supportsHtmlLabels();
 const examples = {
-  bar: ['各渠道新增用户', '单位为人', '标签显示新增人数和环比，进度条表示每个渠道完成 1,000 人目标的比例。'],
+  bar: ['各渠道新增用户', '单位为人', '悬停或点击柱子查看标签状态。更新首项时，只重绘该项的四种状态。'],
   pie: ['新增用户来源', '占比', '每个标签显示渠道和用户占比，连接线与避让由 ECharts 计算。'],
   scatter: ['渠道转化表现', '访问量 × 转化率', '横轴为访问人数，纵轴为转化率。气泡大小表示新增人数。']
 };
@@ -36,11 +37,12 @@ const batches: [users: number, delta: number][][] = [
   [[654, -8], [844, 21], [777, -3], [592, 15], [935, 22]]
 ];
 let batch = 0;
+let changeFirst = false;
 let html = supported;
 let revision = 0;
 let compact = chart.getWidth() < 720;
 
-function tile(type: ChartType, item: Channel): HTMLElement {
+function tile(type: ChartType, item: Omit<Channel, 'rate' | 'visits' | 'percent'> & { percent?: string }): HTMLElement {
   const root = document.createElement('div');
   root.className = 'tile ' + type;
   root.style.setProperty('--color', item.color);
@@ -59,7 +61,7 @@ function tile(type: ChartType, item: Channel): HTMLElement {
     append(root, 'i', '').style.setProperty('--progress', item.users / 10 + '%');
   } else {
     append(root, 'span', item.name);
-    append(root, 'b', item.percent);
+    append(root, 'b', item.percent ?? '');
   }
   return root;
 }
@@ -87,7 +89,8 @@ function nativeLabel(type: ChartType, item: Channel, index: number) {
 }
 
 function makeChannels(type: ChartType): Channel[] {
-  const rows = batches[batch];
+  const rows = batches[batch].slice();
+  if (type === 'bar' && changeFirst) rows[0] = [712, 6];
   const total = rows.reduce((sum, [users]) => sum + users, 0);
   return rows.map(([users, delta], i) => {
     const color = colors[i];
@@ -100,6 +103,17 @@ function makeChannels(type: ChartType): Channel[] {
     };
   });
 }
+
+function row(item: Channel) {
+  return [item.name, item.users, item.change, item.color];
+}
+
+const barTile: LabelRenderer = ({ data, state }) => {
+  const [name, users, change, color] = data as [string, number, string, string];
+  const el = tile('bar', { name, users, change, color, down: change.startsWith('-') });
+  el.classList.add(state);
+  return el;
+};
 
 function makeOption(type: ChartType, items: Channel[]): EChartsOption {
   const data = items.map((item, index) => ({
@@ -127,18 +141,34 @@ function makeOption(type: ChartType, items: Channel[]): EChartsOption {
     };
     option.xAxis = compact ? amounts : categories;
     option.yAxis = compact ? categories : amounts;
+    option.dataset = {
+      dimensions: ['channel', 'users', 'change', 'color'], sourceHeader: false, source: items.map(row)
+    };
     option.series = [{
       type: 'bar', barWidth: '42%', barMaxWidth: compact ? 26 : 76,
-      data: data.map(({ itemStyle: { color }, ...point }) => ({
-        ...point,
-        itemStyle: {
-          borderRadius: compact ? [0, 7, 7, 0] : [9, 9, 0, 0],
-          color: new echarts.graphic.LinearGradient(0, 0, compact ? 1 : 0, compact ? 0 : 1, [
+      encode: { itemName: 'channel', x: compact ? 'users' : 'channel', y: compact ? 'channel' : 'users' },
+      selectedMode: 'single', emphasis: { focus: 'self' },
+      label: {
+        ...nativeLabel(type, items[0], 0),
+        formatter: params => {
+          const [, users, change] = params.value as [string, number, string];
+          return '{value|' + users + '}  {' + (change.startsWith('-') ? 'down' : 'up') + '|' + change + '}';
+        },
+        rich: {
+          value: { fontSize: 17, color: '#17213e', fontWeight: 700 },
+          up: { fontSize: 12, color: '#007858' }, down: { fontSize: 12, color: '#be4050' }
+        }
+      },
+      itemStyle: {
+        borderRadius: compact ? [0, 7, 7, 0] : [9, 9, 0, 0],
+        color: params => {
+          const color = colors[params.dataIndex];
+          return new echarts.graphic.LinearGradient(0, 0, compact ? 1 : 0, compact ? 0 : 1, [
             { offset: 0, color: compact ? color + '99' : color },
             { offset: 1, color: compact ? color : color + '99' }
-          ])
+          ]);
         }
-      }))
+      }
     }];
   } else if (type === 'pie') {
     // 环形图配置
@@ -176,7 +206,7 @@ function currentChart(): ChartType {
   return hash === 'pie' || hash === 'scatter' ? hash : 'bar';
 }
 
-async function update() {
+async function update(patch = false) {
   const job = ++revision;
   const type = currentChart();
   const [title, unit, note] = examples[type];
@@ -187,17 +217,25 @@ async function update() {
     if (link.hash === '#' + type) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
+  button('patch').hidden = type !== 'bar';
+  button('patch').disabled = true;
   button('save').disabled = true;
   $('status').textContent = '正在绘制…';
   $('stats').textContent = '';
   try {
     const items = makeChannels(type);
     const option = makeOption(type, items);
-    const rule: LabelRule = {
+    const rule: LabelRule = type === 'bar' ? {
+      cache: 'auto',
+      render: barTile,
+      states: { emphasis: barTile, select: barTile, blur: barTile }
+    } : {
       key: ({ dataIndex }) => [type, batch, dataIndex, compact, innerWidth <= 420].join('/'),
       render: ({ dataIndex }) => tile(type, items[dataIndex])
     };
-    const result = await labels.setOption(option, html ? rule : [], { notMerge: true });
+    const result = patch && type === 'bar'
+      ? await labels.updateData([{ datasetIndex: 0, dataIndex: 0, data: row(items[0]) }])
+      : await labels.setOption(option, html ? rule : [], { notMerge: true });
     if (job !== revision || result.mode === 'cancelled') return;
     const fallback = html && result.mode !== 'html';
     html = result.mode === 'html';
@@ -215,6 +253,7 @@ async function update() {
       d => d.name + ' ' + d.users + ' 人，' + (type === 'bar' ? '环比 ' + d.change
         : type === 'pie' ? '占比 ' + d.percent : '访问 ' + d.visits + ' 人，转化率 ' + d.percent)
     ).join('。'));
+    button('patch').disabled = false;
     button('save').disabled = false;
   } catch (error) {
     if (job !== revision) return;
@@ -227,15 +266,16 @@ async function update() {
 button('cssMode').disabled = !supported;
 button('cssMode').onclick = () => { html = true; update(); };
 button('richMode').onclick = () => { html = false; update(); };
-button('again').onclick = update;
-button('change').onclick = () => { batch = 1 - batch; update(); };
+button('again').onclick = () => update();
+button('patch').onclick = () => { changeFirst = !changeFirst; update(true); };
+button('change').onclick = () => { batch = 1 - batch; changeFirst = false; update(); };
 button('save').onclick = () => {
   const link = document.createElement('a');
   link.download = 'echarts-' + currentChart() + '-' + (html ? 'html' : 'rich') + '-3x.png';
   link.href = chart.getDataURL({ type: 'png', pixelRatio: 3, backgroundColor: '#fff' });
   link.click();
 };
-window.addEventListener('hashchange', update);
+window.addEventListener('hashchange', () => update());
 new ResizeObserver(() => {
   const width = $('chart').clientWidth;
   if (width === chart.getWidth() && $('chart').clientHeight === chart.getHeight()) return;

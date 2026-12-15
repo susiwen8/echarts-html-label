@@ -15,32 +15,52 @@ export interface UpdateOptions {
     lazyUpdate?: boolean;
     silent?: boolean;
 }
+export type LabelState = 'normal' | 'emphasis' | 'select' | 'blur';
 export interface LabelParams {
     readonly seriesIndex: number;
     readonly dataIndex: number;
     readonly name: string;
     readonly value: unknown;
     readonly data: unknown;
+    readonly state: LabelState;
+    readonly dimensionNames: readonly string[];
+    /** Values grouped by encode role, including x, y, itemName and tooltip. */
+    readonly encoded: Readonly<Record<string, readonly unknown[]>>;
 }
+export type LabelRenderer = (params: LabelParams) => HTMLElement | string | null;
 export interface LabelRule {
-    /** Index in the supplied series array. Defaults to 0. */
     seriesIndex?: number;
-    /** CSS pixels. Omit either dimension for intrinsic measurement. */
     width?: number;
     height?: number;
-    /** Return a new detached element, plain text, or null to keep the native label. */
-    render(params: LabelParams): HTMLElement | string | null;
-    /** Opt-in. Include all inputs to the rendered appearance, including theme. */
+    render: LabelRenderer;
+    states?: Partial<Record<Exclude<LabelState, 'normal'>, LabelRenderer>>;
+    /** Explicit keys allow identical items to share a bitmap. Include all external inputs. */
     key?(params: LabelParams): string | number;
+    /** Invalidate a template on changes to dependencies outside the data. */
+    version?: string | number;
+    /** Use 'auto' with a stable, pure renderer to reuse unchanged rows without a key. */
+    cache?: 'auto' | false;
     filter?(params: LabelParams): boolean;
+    visible?(params: LabelParams): boolean;
+    /** Higher scores are admitted first. Ties retain source order. */
+    priority?(params: LabelParams): number;
 }
 export interface Options {
     pixelRatio?: number;
     maxLabels?: number;
+    maxUniqueLabels?: number;
     maxCacheEntries?: number;
-    /** Maximum estimated RGBA bytes per batch and, independently, per LRU cache. */
     maxBytes?: number;
     timeoutMs?: number;
+    waitForAssets?: boolean;
+    overflowStrategy?: 'partial' | 'priority' | 'fallback';
+}
+export interface LabelIssue {
+    seriesIndex: number;
+    dataIndex: number;
+    state: LabelState;
+    reason: 'limit' | 'timeout' | 'error';
+    error: unknown;
 }
 export interface Result {
     mode: 'html' | 'native' | 'cancelled';
@@ -48,10 +68,22 @@ export interface Result {
     reused: number;
     reason?: 'disabled' | 'unsupported' | 'limit' | 'empty' | 'timeout' | 'error';
     error?: unknown;
+    /** Only present for failed or over-budget templates. */
+    issues?: LabelIssue[];
 }
+export type DataPatch = {
+    seriesIndex: number;
+    dataIndex: number;
+    data: unknown;
+} | {
+    datasetIndex: number;
+    dataIndex: number;
+    data: unknown;
+};
 export declare function supportsHtmlLabels(doc?: Document): boolean;
 export declare function createHtmlLabels(chart: Chart, options?: Options): {
     setOption: (option: object, rules?: LabelRule | LabelRule[], opts?: UpdateOptions) => Promise<Result>;
+    updateData: (patches: readonly DataPatch[], opts?: UpdateOptions) => Promise<Result>;
     clearCache: () => void;
     getCacheStats: () => {
         entries: number;

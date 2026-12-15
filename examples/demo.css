@@ -152,3 +152,15 @@ h2 { font-size: 18px; font-weight: 650 }
   #copySource svg { display: none }
   #sourcePanel .source-head button { padding-inline: 4px }
 }
+
+.replay { display: flex; gap: 8px }
+#patch { padding: 5px 12px }
+#patch[hidden] { display: none }
+.tile.emphasis { background: #eef0ff; border-color: var(--color) }
+.tile.select { background: #202947; border-color: #202947 }
+.tile.select b { color: white }
+.tile.blur { opacity: .5 }
+@media (max-width: 520px) {
+  .metrics { flex-wrap: wrap }
+  .replay { margin-left: auto }
+}

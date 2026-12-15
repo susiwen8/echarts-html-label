@@ -6,7 +6,7 @@
 
 点击「查看示例源码」默认显示 TypeScript 源码 `demo.ts`，也可以查看和复制编译后的 `demo.js` 和样式 `demo.css`。切换图表时，TS 和 JS 面板会定位到相应的配置。
 
-示例支持更新模拟数据、对比 HTML-in-Canvas 与原生 rich 标签、重复渲染查看缓存复用，以及导出 3× PNG。浏览器不支持 HTML-in-Canvas 时自动使用原生 rich 标签。
+柱状图使用 `dataset` 和命名维度。点击「更新首项」可观察四种状态的增量绘制，悬停和点击柱子可切换状态。示例支持更新模拟数据、对比 HTML-in-Canvas 与原生 rich 标签、重复渲染查看缓存复用，以及导出 3× PNG。浏览器不支持 HTML-in-Canvas 时自动使用原生 rich 标签。
 
 ## 安装
 
@@ -68,12 +68,59 @@ if (result.mode !== 'cancelled') {
 
 容器需要有实际宽高。在无需打包的页面中，依次加载 echarts.min.js 和 dist/echarts-html-label.global.js，即可从 window.EChartsHtmlLabel 取得 createHtmlLabels 和 supportsHtmlLabels。
 
+## 数据集与增量更新
+
+下面的示例沿用上方的 `chart` 和 `labels`。每次更新提交完整的一行，不需要自己拼接富文本图片。
+
+```ts
+import type { LabelRenderer } from 'echarts-html-label';
+
+const card: LabelRenderer = ({ name, encoded, state }) => {
+  const node = document.createElement('span');
+  node.style.cssText = 'display:block;padding:6px 10px;border-radius:8px;font:14px system-ui';
+  node.style.background = state === 'select' ? '#91e5cc' : state === 'emphasis' ? '#b8ceff' : '#edf3ff';
+  node.style.opacity = state === 'blur' ? '0.5' : '1';
+  node.textContent = name + ' ' + String(encoded.y[0]);
+  return node;
+};
+
+await labels.setOption({
+  animation: false,
+  dataset: { source: [['city', 'users'], ['杭州', 90], ['上海', 110]] },
+  xAxis: { type: 'category' },
+  yAxis: { type: 'value', max: 150 },
+  series: [{
+    type: 'bar',
+    encode: { x: 'city', itemName: 'city', y: 'users' },
+    label: { show: true, position: 'top', formatter: '{@city} {@users}' },
+    selectedMode: 'single',
+    emphasis: { focus: 'self' }
+  }]
+}, {
+  cache: 'auto',
+  render: card,
+  states: { emphasis: card, select: card, blur: card },
+  priority: p => Number(p.encoded.y[0])
+}, { notMerge: true });
+
+const changed = await labels.updateData([
+  { datasetIndex: 0, dataIndex: 1, data: ['上海', 125] }
+]);
+console.log(changed.rendered, changed.reused, changed.issues);
+```
+
+- 支持静态数组行、对象行、按列组织的对象、`seriesLayoutBy: 'row'`、`sourceHeader`、`dimensions`、`datasetId` 和 `datasetIndex`。可按名称或下标设置 `encode`。静态数据集适配柱状、折线、散点、涟漪散点和饼图。共享数据集、横向坐标轴和复杂维度建议显式写出 `encode`。
+- 对带 HTML 标签的系列，扩展把静态数据转换为带 `value` 的数据项，同时保留 `dataset`。原始对象行可从扩展回调的 `params.data` 读取。ECharts 自身的事件和 formatter 会收到转换后的数据项。使用扩展的更新接口可保持两者同步。
+- `updateData` 从最近成功提交的原配置生成新配置，支持 `{ seriesIndex, dataIndex, data }` 或 `{ datasetIndex, dataIndex, data }`。下标从 0 起，不含表头。按列组织的对象用完整对象行，转置数据集用完整数组行。同一个数据集按不同方向或不同表头解释时，请改用完整的 `setOption`。
+- 连续提交补丁时会合并尚在绘制的行变更，同一位置以后一次为准。完整的 `setOption` 会替换待处理的补丁。增量复用的是标签位图，仍需扫描候选数据并调用 ECharts 的 `setOption`。插入、删除、排序或更改模板时请提交完整配置。
+
 ## API
 
 - `supportsHtmlLabels(document?)` 检查浏览器是否支持 content="drawable" 和 drawElementImage。实际绘制失败仍会回退。
 - `createHtmlLabels(chart, options?)` 每个图表创建一个控制器，复用它来更新数据。
 - `await labels.setOption(option, ruleOrRules?, setOptionOptions?)` 接受一条规则、规则数组或空数组。第三个参数传给原始 setOption。空数组走原生渲染。一次更新中每个系列只允许一条规则。
-- `labels.clearCache()` 清空位图缓存并取消待提交更新。主题、字体、语言变化后应清缓存或更换 key，再提交原始配置。
+- `await labels.updateData(patches, setOptionOptions?)` 批量替换已有数据行，返回与 `setOption` 一致的结果。
+- `labels.clearCache()` 清空位图缓存并取消待提交更新。
 - `labels.getCacheStats()` 返回缓存条目数 entries 及 RGBA 估算字节数 bytes。
 - `labels.dispose()` 取消更新、清理缓存，不销毁 chart。销毁后不可复用。
 
@@ -84,35 +131,44 @@ if (result.mode !== 'cancelled') {
 | seriesIndex | 本次传入的 series 数组下标，默认 0。支持单对象 series |
 | render(params) | 同步返回新建且未挂载的 HTMLElement、纯文本字符串，或 null 保留原标签 |
 | width / height | 正整数 CSS 像素。省略时批量测量包裹元素的尺寸。固定尺寸时超出部分裁切 |
-| key(params) | 可选的字符串或有限数字，同一系列中相同键和尺寸共享位图。不提供时每次重新绘制 |
-| filter(params) | 可选，返回 false 的项保留原生标签，且不占用 maxLabels |
+| states | 可分别指定 emphasis、select、blur 的渲染函数。状态位图预先绘制，触发条件由 ECharts 的 focus 和 selectedMode 等配置控制 |
+| key(params) | 字符串或有限数字，相同系列、状态、版本、尺寸和键可共享位图。手动键优先于自动键 |
+| cache | `'auto'` 复用相同渲染函数、索引和可序列化参数对应的结果。`false` 关闭缓存和去重。未指定 key 或自动缓存时始终重新绘制 |
+| version | 模板版本号或字符串。依赖外部变量、主题或自定义 CSS 时可主动更新版本 |
+| filter / visible | 返回 false 时保留原生标签，不占用预算。visible 可传入业务视口判断 |
+| priority | 返回有限数字，值越大越优先。同分按原顺序处理 |
 
-params 提供 seriesIndex、dataIndex、name、data、value。data 是原始数据项，value 是对象的 value 或原始标量、数组。name 取自数据项显式提供的 name，缺省为空串。它不会自动查找分类轴名称。回调参数中的 data 和 value 类型为 unknown，使用前请缩窄类型。
+回调参数包含 `seriesIndex`、`dataIndex`、`name`、`data`、`value`、`dimensionNames`、`encoded` 和 `state`。例如 `encoded.y[0]` 是 y 轴映射到的第一个值。过滤和优先级按数据行计算，渲染和键按状态计算。返回字符串时按纯文本处理，外部数据请用 `textContent` 填入可信模板。
 
-缓存键需覆盖所有影响输出的因素，包括模板版本、样式、索引、主题和相关数据。缓存命中时不会调用 render。函数返回的字符串会作为 textContent，不解析 HTML。只使用可信模板创建节点，数据使用 textContent 填入。
+自动缓存建议使用稳定的纯函数。每次新建回调会失去复用机会。手动键需覆盖所有影响模板的输入。字体加载结束或失败会清空缓存，下一次提交也会检查视口尺寸、有效 DPR、系统明暗偏好，以及根节点、body 和图表容器的 class、style、lang、dir、data-theme。外部样式表变化、闭包变量变化和同 URL 图片更新请使用 `version` 或 `clearCache()`。
 
 ### 控制器配置
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
 | pixelRatio | 设备像素比，最高 3 | 可指定 0 到 8 之间的正数，包括 8。建议不小于导出倍率 |
-| maxLabels | 200 | 每批过滤后的候选标签上限 |
-| maxCacheEntries | 128 | LRU 条目上限，0 关闭跨批缓存，批内仍可去重 |
-| maxBytes | 33554432 | 单批位图、临时画布和 LRU 分别应用的估算上限，不是整个进程的内存限制 |
-| timeoutMs | 2500 | 等待 paint 的超时时间，单位毫秒 |
+| maxLabels | 5000 | 每批允许使用 HTML 的数据行数。原默认值为 200 |
+| maxUniqueLabels | 512 | 每批新绘制位图的上限，状态分别计数，命中缓存和批内去重不占用此额度 |
+| maxCacheEntries | 512 | LRU 条目上限，0 关闭跨批缓存，批内仍可去重 |
+| maxBytes | 33554432 | 单批位图、临时画布和 LRU 分别应用的估算上限 |
+| waitForAssets | true | 测量前等待文档字体就绪和标签内 img 解码。背景图和自定义异步内容需预加载 |
+| timeoutMs | 2500 | 资源等待和 paint 各自的超时时间，单位毫秒 |
+| overflowStrategy | partial | 仅失败或超预算的项回退。priority 在未指定评分函数时优先取数值型 value 映射、y 映射或标量值。fallback 恢复原整批降级行为 |
 
 ### 更新语义和错误
 
-返回值包含 mode、rendered（新绘制的位图数量）和 reused（复用的标签数量）。当 mode 为 native 时，reason 可为 disabled、unsupported、empty、limit、timeout 或 error。详细异常在 error 字段中。单批绘制失败会提交本次原始配置，原始 chart.setOption 抛出的异常向外传播。
+`rendered` 统计新绘制的位图，`reused` 统计复用次数。五行数据各有四种状态时，首次绘制 20 张，只更新其中一行通常绘制 4 张、复用 16 张。只要有一项使用 HTML，`mode` 就是 `html`。若有失败或超预算的项，`issues` 记录系列、下标、状态、原因和异常。过滤、隐藏和主动返回 null 不计为失败。未指定的状态沿用 ECharts 自身的继承逻辑。
 
-同一控制器有新调用时，尚未提交的旧请求返回 cancelled。请每次提供完整的目标系列数据，不要让连续的增量更新依赖尚未完成的前一次调用。不要在异步绘制期间修改输入对象。请保留原配置，避免把已转换的 chart.getOption() 用作模板。默认沿用 ECharts 合并行为。需要切换整张图时可传 notMerge。若打开动画或 lazyUpdate，返回 Promise 仅表示已提交，导出前还应等到 ECharts 的 finished 事件。
+全部回退时 `mode` 为 `native`，`reason` 可为 disabled、unsupported、empty、limit、timeout 或 error。共享的 paint 超时会影响该批所有尚未生成的位图。原始 `chart.setOption` 的错误直接向外传播。
+
+未提交的旧请求返回 `cancelled`。请保留原始数据，不要修改控制器持有的配置，也不要把转换后的 `chart.getOption()` 作为模板。默认沿用 ECharts 合并行为，切换图表或系列顺序时建议传 `notMerge: true`。若打开动画或 lazyUpdate，导出前还应等到 ECharts 的 finished 事件。
 
 ## 已验证范围和限制
 
-- Chrome 158、ECharts 6.1.0 的柱状图、饼图和散点图，含显式 series.data。SVG、无 DOM 环境及不支持 API 的浏览器保留原生配置。请为需要回退的系列显式设置 label.show 和 formatter。
-- 只处理提供了规则的系列。支持标量、数组和带 value 的对象。显式隐藏的标签、null 数据和 '-' 保持不变。不自动展开 dataset、encode、transform、typed array、树形子节点、坐标轴及标注组件。
+- Chrome 158/159、ECharts 6.1.0 的柱状图、饼图和散点图，含显式 series.data。SVG、无 DOM 环境及不支持 API 的浏览器保留原生配置。请为需要回退的系列显式设置 label.show 和 formatter。
+- 只处理提供了规则的系列。支持标量、数组和带 value 的对象。显式隐藏的标签、null 数据和 '-' 保持不变。不自动展开 transform 结果、typed array、树形子节点、坐标轴及标注组件。显式关闭的图例和超出明确数值坐标轴范围的普通散点、折线点会跳过。交互缩放后如需重新筛选，请更新 visible 并重新提交。
 - 以 ECharts 的富文本图片片段承载位图，保留 ECharts 的布局和事件机制。展示的是一次性快照，不支持卡片内部按钮、文字选择、CSS 动画或自动响应 CSS 变化。启用标签时预留 htmlTile 富文本样式名。
-- 辅助 Canvas 临时挂载到当前文档 body。使用全局类名或内联样式，避免依赖图表容器祖先选择器。图片和自定义字体请预加载后再渲染。外部资源受浏览器绘制和跨域策略限制。需要外阴影时给卡片内部留白。
+- 辅助 Canvas 临时挂载到当前文档 body。使用全局类名或内联样式，避免依赖图表容器祖先选择器。外部资源受浏览器绘制和跨域策略限制。需要外阴影时给卡片内部留白。
 - 自动尺寸适合自然布局和明确设置宽度的子元素。绝对定位元素无法撑开父容器，需指定宽高。位图宽高任一边超过 8192 像素将回退。大量高频标签宜用 filter 筛选重点项。
 - 像素缓存估算不包含浏览器内部开销或仍被图表引用的位图。请按需降低 pixelRatio，避免频繁栅格化大量不同的卡片。
 
@@ -130,6 +186,7 @@ npm pack
 - 安装依赖并构建后，在浏览器打开 `examples/index.html` 运行交互示例。修改 `examples/demo.ts` 或样式后，运行 `npm run build` 刷新脚本和源码面板。构建会使用 ECharts 和本扩展的公开类型做严格检查。
 - 运行 `npm run build:pages` 后可打开 `_site/index.html` 预览发布版本。推送到 main 时，GitHub Actions 会运行测试，并把示例、扩展和 ECharts 一起部署到 GitHub Pages。
 - 打开 test/browser.html 运行真实浏览器检查。支持的浏览器会验证标签尺寸、PNG 像素、切换、竞争更新、饼图、散点图、SVG 和资源释放。不支持时仅检查原生回退。
+- GitHub Actions 在 Chrome、Chromium、Firefox、WebKit 运行浏览器用例。Chrome 必须通过原生绘制和强制回退，其余引擎按能力检查。发布 Pages 前必须通过全部检查。可用 `npm install --no-save --package-lock=false playwright@1.62.0` 和 `node test/run-browser.cjs chrome` 在安装了 Chrome 的本机复测。
 - src/index.ts 为单入口实现，build.mjs 使用 TypeScript 输出 ESM、CommonJS、全局脚本和声明文件。
 
 MIT · 独立扩展，与 Apache 软件基金会无官方隶属关系。
