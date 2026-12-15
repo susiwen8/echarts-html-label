@@ -15,8 +15,12 @@ export interface UpdateOptions {
     lazyUpdate?: boolean;
     silent?: boolean;
 }
+export type LabelTarget = 'series' | 'xAxis' | 'yAxis' | 'legend' | 'title' | 'subtext' | 'markPoint' | 'markLine';
 export type LabelState = 'normal' | 'emphasis' | 'select' | 'blur';
 export interface LabelParams {
+    readonly target: LabelTarget;
+    readonly componentIndex: number;
+    /** -1 for axes, legend and title. */
     readonly seriesIndex: number;
     readonly dataIndex: number;
     readonly name: string;
@@ -29,6 +33,8 @@ export interface LabelParams {
 }
 export type LabelRenderer = (params: LabelParams) => HTMLElement | string | null;
 export interface LabelRule {
+    target?: LabelTarget;
+    componentIndex?: number;
     seriesIndex?: number;
     width?: number;
     height?: number;
@@ -56,6 +62,8 @@ export interface Options {
     overflowStrategy?: 'partial' | 'priority' | 'fallback';
 }
 export interface LabelIssue {
+    target: LabelTarget;
+    componentIndex: number;
     seriesIndex: number;
     dataIndex: number;
     state: LabelState;

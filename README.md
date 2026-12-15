@@ -1,8 +1,8 @@
 # echarts-html-label
 
-为 Apache ECharts 6 的 Canvas 图表添加 CSS 排版的系列数据标签。独立 TypeScript 包，提供 ESM、CommonJS、浏览器全局变量及类型声明。除宿主 ECharts 外无运行时依赖。当前为 0.1.0 预览版，未发布到 npm。
+为 Apache ECharts 6 的 Canvas 图表添加 CSS 排版的系列与组件标签。独立 TypeScript 包，提供 ESM、CommonJS、浏览器全局变量及类型声明。除宿主 ECharts 外无运行时依赖。当前为 0.1.0 预览版，未发布到 npm。
 
-[在线示例](https://susiwen8.github.io/echarts-html-label/) · [柱状图](https://susiwen8.github.io/echarts-html-label/#bar) · [环形图](https://susiwen8.github.io/echarts-html-label/#pie) · [散点图](https://susiwen8.github.io/echarts-html-label/#scatter)
+[在线示例](https://susiwen8.github.io/echarts-html-label/) · [柱状图](https://susiwen8.github.io/echarts-html-label/#bar) · [环形图](https://susiwen8.github.io/echarts-html-label/#pie) · [散点图](https://susiwen8.github.io/echarts-html-label/#scatter) · [组合图](https://susiwen8.github.io/echarts-html-label/#components)
 
 点击「查看示例源码」默认显示 TypeScript 源码 `demo.ts`，也可以查看和复制编译后的 `demo.js` 和样式 `demo.css`。切换图表时，TS 和 JS 面板会定位到相应的配置。
 
@@ -114,11 +114,58 @@ console.log(changed.rendered, changed.reused, changed.issues);
 - `updateData` 从最近成功提交的原配置生成新配置，支持 `{ seriesIndex, dataIndex, data }` 或 `{ datasetIndex, dataIndex, data }`。下标从 0 起，不含表头。按列组织的对象用完整对象行，转置数据集用完整数组行。同一个数据集按不同方向或不同表头解释时，请改用完整的 `setOption`。
 - 连续提交补丁时会合并尚在绘制的行变更，同一位置以后一次为准。完整的 `setOption` 会替换待处理的补丁。增量复用的是标签位图，仍需扫描候选数据并调用 ECharts 的 `setOption`。插入、删除、排序或更改模板时请提交完整配置。
 
+## 组件标签
+
+[组合图在线示例](https://susiwen8.github.io/echarts-html-label/#components) 同时使用类目轴、图例、标题、副标题、标注点和目标线。点击图例切换曲线，点击「查看示例源码」可直接查看 TypeScript 配置。只需要正式版 ECharts 6 和本扩展。按需引入 ECharts 时，仍需注册用到的图表、组件和 CanvasRenderer。
+
+```ts
+import type { LabelRule, LabelRenderer } from 'echarts-html-label';
+
+const render: LabelRenderer = ({ target, name, value }) => {
+  const el = document.createElement('span');
+  el.style.cssText = 'display:block;padding:3px 8px;border-radius:6px;font:13px system-ui';
+  el.style.background = target === 'markLine' ? '#def8ed' : '#eef0ff';
+  el.textContent = target === 'markLine' ? name + ' ' + String(value) : name;
+  return el;
+};
+
+const rules: LabelRule[] = [
+  { target: 'xAxis', componentIndex: 0, render, cache: 'auto' },
+  { target: 'legend', render, cache: 'auto' },
+  { target: 'title', render, cache: 'auto' },
+  { target: 'markLine', seriesIndex: 0, render, cache: 'auto' }
+];
+
+await labels.setOption({
+  animation: false,
+  title: { text: '渠道新增' },
+  legend: { data: ['用户数'], right: 12 },
+  xAxis: { type: 'category', data: ['搜索', '推荐', '邀请'] },
+  yAxis: { type: 'value' },
+  series: [{
+    type: 'line', name: '用户数', data: [830, 620, 910],
+    markLine: { data: [{ name: '目标', yAxis: 700 }], label: { formatter: '目标 700' } }
+  }]
+}, rules, { notMerge: true });
+```
+
+| target | 数据来源与行为 |
+| --- | --- |
+| series（默认） | 普通系列标签。可配置 emphasis、select、blur |
+| xAxis / yAxis | 读取显式的类目轴 data，支持字符串、数字和带 value 的对象。按类目文本匹配，重名项使用首个模板。刻度间隔和缩放交给 ECharts |
+| legend | 优先读取 legend.data，缺省时推导系列名或饼图、漏斗图数据项名。保留原始名称和图例选择行为 |
+| title / subtext | 分别读取 title.text 和 title.subtext，可对同一个标题分开设置 |
+| markPoint / markLine | 读取对应系列下的标注 data。标注线支持单项和端点对，端点对以起点配置标签，回调 data 保留完整端点对 |
+
+组件和系列共享绘制批次、缓存、预算、优先级及错误处理。缓存按目标和下标隔离。组件只生成 normal 状态，图例的选中行为由 ECharts 处理，位图内的颜色不会自动随选中状态改变。组件规则省略时沿用原生显示。使用完整选项和空规则数组可恢复原始文字。
+
+本扩展在 ECharts 布局前生成位图，不能预知自动刻度、dataset 推导出的类目或 ECharts 计算出的最大值、平均值等统计结果。标注回调的 value 按 value、yAxis、xAxis、coord 顺序取首个非空值。依赖计算结果时请自行传入明确数值或返回 null 交由 ECharts 绘制。
+
 ## API
 
 - `supportsHtmlLabels(document?)` 检查浏览器是否支持 content="drawable" 和 drawElementImage。实际绘制失败仍会回退。
 - `createHtmlLabels(chart, options?)` 每个图表创建一个控制器，复用它来更新数据。
-- `await labels.setOption(option, ruleOrRules?, setOptionOptions?)` 接受一条规则、规则数组或空数组。第三个参数传给原始 setOption。空数组走原生渲染。一次更新中每个系列只允许一条规则。
+- `await labels.setOption(option, ruleOrRules?, setOptionOptions?)` 接受一条规则、规则数组或空数组。第三个参数传给原始 setOption。空数组走原生渲染。每个目标与下标的组合只允许一条规则。同一系列可同时设置系列标签、标注点和标注线。
 - `await labels.updateData(patches, setOptionOptions?)` 批量替换已有数据行，返回与 `setOption` 一致的结果。
 - `labels.clearCache()` 清空位图缓存并取消待提交更新。
 - `labels.getCacheStats()` 返回缓存条目数 entries 及 RGBA 估算字节数 bytes。
@@ -128,7 +175,9 @@ console.log(changed.rendered, changed.reused, changed.issues);
 
 | 字段 | 含义 |
 | --- | --- |
-| seriesIndex | 本次传入的 series 数组下标，默认 0。支持单对象 series |
+| target | 目标类型，默认 series |
+| componentIndex | 类目轴、图例、主副标题对应的组件下标，默认 0 |
+| seriesIndex | 系列、标注点和标注线对应的 series 数组下标，默认 0。支持单对象 series |
 | render(params) | 同步返回新建且未挂载的 HTMLElement、纯文本字符串，或 null 保留原标签 |
 | width / height | 正整数 CSS 像素。省略时批量测量包裹元素的尺寸。固定尺寸时超出部分裁切 |
 | states | 可分别指定 emphasis、select、blur 的渲染函数。状态位图预先绘制，触发条件由 ECharts 的 focus 和 selectedMode 等配置控制 |
@@ -138,7 +187,7 @@ console.log(changed.rendered, changed.reused, changed.issues);
 | filter / visible | 返回 false 时保留原生标签，不占用预算。visible 可传入业务视口判断 |
 | priority | 返回有限数字，值越大越优先。同分按原顺序处理 |
 
-回调参数包含 `seriesIndex`、`dataIndex`、`name`、`data`、`value`、`dimensionNames`、`encoded` 和 `state`。例如 `encoded.y[0]` 是 y 轴映射到的第一个值。过滤和优先级按数据行计算，渲染和键按状态计算。返回字符串时按纯文本处理，外部数据请用 `textContent` 填入可信模板。
+非系列组件的 `seriesIndex` 为 -1，系列与标注的 `componentIndex` 等于所属系列下标。回调参数包含 `target`、`componentIndex`、`seriesIndex`、`dataIndex`、`name`、`data`、`value`、`dimensionNames`、`encoded` 和 `state`。例如 `encoded.y[0]` 是 y 轴映射到的第一个值。过滤和优先级按数据行计算，渲染和键按状态计算。返回字符串时按纯文本处理，外部数据请用 `textContent` 填入可信模板。
 
 自动缓存建议使用稳定的纯函数。每次新建回调会失去复用机会。手动键需覆盖所有影响模板的输入。字体加载结束或失败会清空缓存，下一次提交也会检查视口尺寸、有效 DPR、系统明暗偏好，以及根节点、body 和图表容器的 class、style、lang、dir、data-theme。外部样式表变化、闭包变量变化和同 URL 图片更新请使用 `version` 或 `clearCache()`。
 
@@ -157,7 +206,7 @@ console.log(changed.rendered, changed.reused, changed.issues);
 
 ### 更新语义和错误
 
-`rendered` 统计新绘制的位图，`reused` 统计复用次数。五行数据各有四种状态时，首次绘制 20 张，只更新其中一行通常绘制 4 张、复用 16 张。只要有一项使用 HTML，`mode` 就是 `html`。若有失败或超预算的项，`issues` 记录系列、下标、状态、原因和异常。过滤、隐藏和主动返回 null 不计为失败。未指定的状态沿用 ECharts 自身的继承逻辑。
+`rendered` 统计新绘制的位图，`reused` 统计复用次数。五行数据各有四种状态时，首次绘制 20 张，只更新其中一行通常绘制 4 张、复用 16 张。只要有一项使用 HTML，`mode` 就是 `html`。若有失败或超预算的项，`issues` 记录目标、组件下标、系列、数据下标、状态、原因和异常。过滤、隐藏和主动返回 null 不计为失败。未指定的状态沿用 ECharts 自身的继承逻辑。
 
 全部回退时 `mode` 为 `native`，`reason` 可为 disabled、unsupported、empty、limit、timeout 或 error。共享的 paint 超时会影响该批所有尚未生成的位图。原始 `chart.setOption` 的错误直接向外传播。
 
@@ -166,7 +215,7 @@ console.log(changed.rendered, changed.reused, changed.issues);
 ## 已验证范围和限制
 
 - Chrome 158/159、ECharts 6.1.0 的柱状图、饼图和散点图，含显式 series.data。SVG、无 DOM 环境及不支持 API 的浏览器保留原生配置。请为需要回退的系列显式设置 label.show 和 formatter。
-- 只处理提供了规则的系列。支持标量、数组和带 value 的对象。显式隐藏的标签、null 数据和 '-' 保持不变。不自动展开 transform 结果、typed array、树形子节点、坐标轴及标注组件。显式关闭的图例和超出明确数值坐标轴范围的普通散点、折线点会跳过。交互缩放后如需重新筛选，请更新 visible 并重新提交。
+- 只处理提供了规则的目标。系列数据支持标量、数组和带 value 的对象。显式隐藏的标签、null 数据和 '-' 保持不变。不自动展开 transform 结果、typed array、树形子节点及自动刻度。显式关闭的图例和超出明确数值坐标轴范围的普通散点、折线点会跳过。交互缩放后如需重新筛选，请更新 visible 并重新提交。
 - 以 ECharts 的富文本图片片段承载位图，保留 ECharts 的布局和事件机制。展示的是一次性快照，不支持卡片内部按钮、文字选择、CSS 动画或自动响应 CSS 变化。启用标签时预留 htmlTile 富文本样式名。
 - 辅助 Canvas 临时挂载到当前文档 body。使用全局类名或内联样式，避免依赖图表容器祖先选择器。外部资源受浏览器绘制和跨域策略限制。需要外阴影时给卡片内部留白。
 - 自动尺寸适合自然布局和明确设置宽度的子元素。绝对定位元素无法撑开父容器，需指定宽高。位图宽高任一边超过 8192 像素将回退。大量高频标签宜用 filter 筛选重点项。

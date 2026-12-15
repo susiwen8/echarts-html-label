@@ -134,7 +134,7 @@ function parameters(s, names, data, seriesIndex, dataIndex) {
     const name = (record(item) ? item.name : undefined) ?? encoded.itemName?.[0]
         ?? (typeof encoded.x?.[0] === 'string' ? encoded.x[0] : undefined)
         ?? (typeof encoded.y?.[0] === 'string' ? encoded.y[0] : undefined);
-    return { seriesIndex, dataIndex, data, value, name: String(name ?? ''), state: 'normal', dimensionNames: names, encoded };
+    return { target: 'series', componentIndex: seriesIndex, seriesIndex, dataIndex, data, value, name: String(name ?? ''), state: 'normal', dimensionNames: names, encoded };
 }
 function inViewport(option, s, p) {
     if (array(option.legend).some(l => l.selected?.[s.type === 'pie' ? p.name : s.name] === false))
@@ -155,20 +155,90 @@ function inViewport(option, s, p) {
     }
     return true;
 }
+function isComponent(target) {
+    return target !== 'series' && target !== 'markPoint' && target !== 'markLine';
+}
+function legendNames(option) {
+    const names = new Set();
+    for (const s of sources(option)) {
+        if (s.type === 'pie' || s.type === 'funnel') {
+            for (const item of array(s.data))
+                if (item?.name)
+                    names.add(String(item.name));
+        }
+        else if (s.name)
+            names.add(String(s.name));
+    }
+    return [...names];
+}
+// Collect only labels with a known identity before setOption. Numeric ticks and
+// computed marker statistics belong to the subsequent ECharts layout pass.
+function componentParams(option, target, index) {
+    const component = isComponent(target);
+    const model = component
+        ? array(option[target === 'subtext' ? 'title' : target])[index]
+        : sources(option)[index]?.[target];
+    if (!model || model.show === false)
+        return [];
+    const axis = target === 'xAxis' || target === 'yAxis';
+    if (axis && (model.axisLabel?.show === false || (model.type && model.type !== 'category')))
+        return [];
+    const rows = target === 'title' ? [model.text] : target === 'subtext' ? [model.subtext]
+        : target === 'legend' ? model.data ?? legendNames(option) : model.data;
+    const params = [];
+    if (!Array.isArray(rows))
+        return params;
+    const seen = new Set();
+    rows.forEach((data, dataIndex) => {
+        if (data == null)
+            return;
+        const item = target === 'markLine' && Array.isArray(data) ? data[0] : data;
+        if (item == null || (!component && (item.label?.show ?? model.label?.show) === false))
+            return;
+        const value = component ? (record(item) ? (axis ? item.value : item.name) : item)
+            : item.value ?? item.yAxis ?? item.xAxis ?? item.coord;
+        const name = String(component ? value ?? '' : item.name ?? item.type ?? value ?? '');
+        if (component && (!name || seen.has(name)))
+            return;
+        seen.add(name);
+        params.push({ target, componentIndex: index, seriesIndex: component ? -1 : index, dataIndex, data,
+            value, name, state: 'normal', dimensionNames: [], encoded: {} });
+    });
+    return params;
+}
 function collect(option, rules, fail, rank) {
     const series = sources(option).slice();
     const used = new Set();
     const targets = [];
     const materialized = new Set();
     for (const rule of rules) {
-        const si = positive(rule.seriesIndex ?? 0, 'seriesIndex', true);
-        if (used.has(si))
-            throw new TypeError('Duplicate rule for series ' + si);
-        used.add(si);
+        const target = rule.target ?? 'series';
+        const si = isComponent(target) ? positive(rule.componentIndex ?? 0, 'componentIndex', true)
+            : positive(rule.seriesIndex ?? 0, 'seriesIndex', true);
+        const key = target + '/' + si;
+        if (used.has(key))
+            throw new TypeError('Duplicate rule for ' + key);
+        used.add(key);
         if (rule.width !== undefined)
             positive(rule.width, 'width');
         if (rule.height !== undefined)
             positive(rule.height, 'height');
+        if (target !== 'series') {
+            for (const params of componentParams(option, target, si)) {
+                try {
+                    if (rule.visible?.(params) === false || rule.filter?.(params) === false)
+                        continue;
+                    const priority = rule.priority?.(params) ?? 0;
+                    if (!Number.isFinite(priority))
+                        throw new TypeError('Invalid priority');
+                    targets.push({ params, rule, priority });
+                }
+                catch (error) {
+                    fail(params, error);
+                }
+            }
+            continue;
+        }
         const resolved = resolveSeries(option, si);
         if (!resolved)
             continue;
@@ -209,13 +279,105 @@ function tileFor(target) {
     const source = target.source;
     return source && ('image' in source ? source : source.tile);
 }
+function tokenStyle({ width, height, image }) {
+    return { width, height, lineHeight: height, padding: 0, backgroundColor: { image } };
+}
+// Keep the real category and legend names intact for zoom, selection and events.
+// ECharts deep-merges rich styles. Release stale canvases even on partial fallback.
+function applyComponents(option, targets, previous) {
+    if (!previous.length && !targets.some(t => isComponent(t.params.target))) {
+        return { next: option, patches: [] };
+    }
+    const groups = new Map();
+    const patches = [];
+    let next = option;
+    for (const entry of targets) {
+        const { target, componentIndex } = entry.params;
+        if (!isComponent(target) || !tileFor(entry))
+            continue;
+        const key = target + '/' + componentIndex;
+        if (!groups.has(key))
+            groups.set(key, []);
+        groups.get(key).push(entry);
+    }
+    const prior = new Map(previous.map(p => [p.target + '/' + p.index, p]));
+    for (const key of new Set([...groups.keys(), ...prior.keys()])) {
+        const entries = groups.get(key) ?? [];
+        const old = prior.get(key);
+        const target = (entries[0]?.params.target ?? old.target);
+        const index = entries[0]?.params.componentIndex ?? old.index;
+        const component = target === 'subtext' ? 'title' : target;
+        const models = array(next[component]).slice();
+        const model = models[index];
+        if (!model) {
+            if (old)
+                patches.push(old);
+            continue;
+        }
+        const axis = target === 'xAxis' || target === 'yAxis';
+        const styleKey = axis ? 'axisLabel' : target === 'subtext' ? 'subtextStyle' : 'textStyle';
+        const field = target === 'title' ? 'text' : target === 'subtext' ? 'subtext' : 'formatter';
+        const style = model[styleKey] ?? {};
+        const original = (axis ? style : model)[field];
+        const rich = { ...style.rich };
+        const tokens = new Map();
+        const keys = [];
+        for (const entry of entries) {
+            let token = 'ehl_' + target + '_' + entry.params.dataIndex;
+            while (Object.prototype.hasOwnProperty.call(rich, token))
+                token += '_';
+            keys.push(token);
+            rich[token] = tokenStyle(tileFor(entry));
+            tokens.set(entry.params.name, '{' + token + '| }');
+        }
+        for (const token of old?.keys ?? []) {
+            if (!(token in rich))
+                rich[token] = { backgroundColor: null };
+        }
+        let value = original ?? (field === 'formatter' ? null : old?.original ?? '');
+        if (entries.length) {
+            patches.push({ target, index, keys, original });
+            value = field === 'formatter' ? function (name, ...args) {
+                const text = String(name);
+                const token = tokens.get(text);
+                if (token)
+                    return token;
+                if (typeof original === 'function')
+                    return original.call(this, name, ...args);
+                return typeof original === 'string' ? original.replace(axis ? '{value}' : '{name}', text) : text;
+            } : tokens.get(String(original));
+        }
+        const updated = { ...style, rich };
+        models[index] = axis ? { ...model, axisLabel: { ...updated, formatter: value } }
+            : { ...model, [field]: value, [styleKey]: updated };
+        next = { ...next, [component]: Array.isArray(next[component]) ? models : models[0] };
+    }
+    return { next, patches };
+}
 function applyTiles(option, series, targets, materialized) {
     const copied = new Set();
+    const markers = new Set();
     for (const target of targets) {
         const tile = tileFor(target);
-        if (!tile)
+        if (!tile || isComponent(target.params.target))
             continue;
-        const { seriesIndex: si, dataIndex: di, state } = target.params;
+        const { seriesIndex: si, dataIndex: di, state, target: kind } = target.params;
+        if (kind === 'markPoint' || kind === 'markLine') {
+            const id = kind + '/' + si;
+            const mark = series[si][kind];
+            if (!markers.has(id)) {
+                series[si] = { ...series[si], [kind]: { ...mark, data: mark.data.slice() } };
+                markers.add(id);
+            }
+            const data = series[si][kind].data;
+            const pair = Array.isArray(data[di]);
+            const item = pair ? data[di][0] : data[di];
+            const label = { ...item.label, formatter: '{htmlTile| }', show: true,
+                rich: { ...item.label?.rich, htmlTile: tokenStyle(tile) } };
+            const updated = { ...item, label };
+            data[di] = pair ? [updated, ...data[di].slice(1)] : updated;
+            continue;
+        }
         if (!copied.has(si)) {
             series[si] = { ...series[si], data: series[si].data.slice() };
             copied.add(si);
@@ -223,12 +385,14 @@ function applyTiles(option, series, targets, materialized) {
         const data = series[si].data;
         const item = record(data[di]) ? data[di] : { value: data[di] };
         const base = state === 'normal' ? item : item[state] || {};
-        const { image, width, height } = tile;
+        const { width, height } = tile;
         const label = { ...base.label, show: true, formatter: '{htmlTile| }',
             padding: 0, borderWidth: 0, backgroundColor: 'transparent', width, height, lineHeight: height,
-            rich: { ...base.label?.rich, htmlTile: { width, height, lineHeight: height, padding: 0, backgroundColor: { image } } } };
+            rich: { ...base.label?.rich, htmlTile: tokenStyle(tile) } };
         data[di] = state === 'normal' ? { ...item, label } : { ...item, [state]: { ...base, label } };
     }
+    if (!copied.size && !markers.size)
+        return { datasets: new Set(), option };
     const original = sources(option);
     // A materialized series stops consuming an auto-encode slot. Pin sibling
     // mappings explicitly so they do not silently shift to the preceding column.
@@ -237,6 +401,11 @@ function applyTiles(option, series, targets, materialized) {
     const next = original.map((s, i) => {
         if (copied.has(i))
             return series[i];
+        // A marker-only rule must not materialize its host dataset.
+        if (markers.has('markPoint/' + i))
+            s = { ...s, markPoint: series[i].markPoint };
+        if (markers.has('markLine/' + i))
+            s = { ...s, markLine: series[i].markLine };
         if (s.data != null || s.encode || !cartesian.includes(s.type))
             return s;
         const index = datasetIndex(option, s);
@@ -568,6 +737,7 @@ export function createHtmlLabels(chart, options = {}) {
     let nextId = 0;
     let last;
     let staged;
+    let previousComponents = [];
     let previousDatasets = new Set();
     let environment = '';
     let fontSet;
@@ -597,7 +767,7 @@ export function createHtmlLabels(chart, options = {}) {
     function cacheKey(rule, params, render) {
         if (rule.cache === false)
             return;
-        const prefix = [params.seriesIndex, params.state, rule.width, rule.height, rule.version];
+        const prefix = [params.target, params.componentIndex, params.state, rule.width, rule.height, rule.version];
         if (rule.key) {
             const id = rule.key(params);
             if (typeof id !== 'string' && !Number.isFinite(id))
@@ -613,11 +783,11 @@ export function createHtmlLabels(chart, options = {}) {
     async function prepare(option, rules, signal) {
         const issues = [];
         function fail(p, error) {
-            const { seriesIndex, dataIndex, state } = p;
-            issues.push({ seriesIndex, dataIndex, state, reason: reason(error), error });
+            const { target, componentIndex, seriesIndex, dataIndex, state } = p;
+            issues.push({ target, componentIndex, seriesIndex, dataIndex, state, reason: reason(error), error });
         }
         const native = (why) => ({
-            option, datasets: new Set(), result: { mode: 'native', rendered: 0, reused: 0, reason: why,
+            option, targets: [], datasets: new Set(), result: { mode: 'native', rendered: 0, reused: 0, reason: why,
                 ...(issues.length ? { issues, error: issues[0].error } : {}) }
         });
         if (!rules.length)
@@ -643,7 +813,7 @@ export function createHtmlLabels(chart, options = {}) {
             if (atomic && issues.length)
                 return native(issues[0].reason);
             try {
-                const row = params.seriesIndex + '/' + params.dataIndex;
+                const row = params.target + '/' + params.componentIndex + '/' + params.dataIndex;
                 if (admitted.size >= max && !admitted.has(row))
                     throw new Limit('maxLabels');
                 const render = params.state === 'normal' ? rule.render : rule.states[params.state];
@@ -713,7 +883,7 @@ export function createHtmlLabels(chart, options = {}) {
         const result = { mode: 'html', rendered, reused: count - rendered };
         if (issues.length)
             result.issues = issues;
-        return { option: applied, datasets, result };
+        return { option: applied, targets, datasets, result };
     }
     async function submit(option, rules, opts) {
         if (disposed || chart.isDisposed?.())
@@ -728,11 +898,11 @@ export function createHtmlLabels(chart, options = {}) {
                 prepared = await prepare(option, list, job.signal);
             }
             catch (error) {
-                prepared = { option, datasets: new Set(), result: { mode: 'native', rendered: 0, reused: 0, error, reason: reason(error) } };
+                prepared = { option, targets: [], datasets: new Set(), result: { mode: 'native', rendered: 0, reused: 0, error, reason: reason(error) } };
             }
             if (job.signal.aborted || disposed || chart.isDisposed?.())
                 return { mode: 'cancelled', rendered: 0, reused: 0 };
-            let next = prepared.option;
+            let { next, patches } = applyComponents(prepared.option, prepared.targets, opts?.notMerge ? [] : previousComponents);
             if (!opts?.notMerge && previousDatasets.size && next.series) {
                 // Clear the generated series.data on merge when switching back to dataset.
                 const series = sources(next).map((s, i) => previousDatasets.has(i)
@@ -743,6 +913,7 @@ export function createHtmlLabels(chart, options = {}) {
             chart.setOption(next, opts);
             last = { option, rules: list };
             previousDatasets = prepared.datasets;
+            previousComponents = patches;
             return prepared.result;
         }
         finally {
@@ -776,6 +947,7 @@ export function createHtmlLabels(chart, options = {}) {
         dispose() {
             disposed = true;
             last = undefined;
+            previousComponents = [];
             fontSet?.removeEventListener('loadingdone', invalidate);
             fontSet?.removeEventListener('loadingerror', invalidate);
             clearCache();

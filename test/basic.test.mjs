@@ -313,3 +313,92 @@ test('numeric priority chooses the highest values with stable ties',async()=>{
   assert.equal(result.reused,1);
   assert.equal(calls[0][0].series.data[3],9);
 });
+
+test('component rules keep category identities, existing rich styles and native fallbacks',async()=>{
+  const {labels,calls}=harness();
+  const o={xAxis:[{type:'value'},{type:'category',data:['A',{value:'B'},'A'],axisLabel:{
+    formatter:(v,i)=>v+'-'+i,rich:{ehl_xAxis_0:{color:'red'}}}}],
+    yAxis:{type:'category',data:['A']},title:[{text:'Total',subtext:'All'}],
+    legend:{formatter:'metric {name}',data:['A','B']},series:{type:'bar',name:'A',data:[1,2]}};
+  const before=structuredClone({...o,xAxis:undefined});
+  const seen=[];
+  const rules=['xAxis','yAxis','title','subtext','legend'].map(target=>({
+    target,componentIndex:target==='xAxis'?1:0,cache:'auto',
+    render:p=>{seen.push([p.target,p.componentIndex,p.name]);return p.name==='B'?null:p.name}
+  }));
+  const r=await labels.setOption(o,rules);
+  assert.equal(r.rendered,5);
+  assert.deepEqual(seen.slice(0,2),[['xAxis',1,'A'],['xAxis',1,'B']]);
+  const out=calls[0][0];
+  const axis=out.xAxis[1].axisLabel;
+  assert.equal(axis.formatter('A',8),'{ehl_xAxis_0_| }');
+  assert.equal(axis.formatter('B',9),'B-9');
+  assert.equal(axis.rich.ehl_xAxis_0.color,'red');
+  assert.equal(out.xAxis[0],o.xAxis[0]);
+  assert.equal(out.legend.formatter('B'),'metric B');
+  assert.deepEqual(out.legend.data,['A','B']);
+  assert.equal(out.title[0].text,'{ehl_title_0| }');
+  assert.equal(out.title[0].subtext,'{ehl_subtext_0| }');
+  assert.equal(out.title[0].subtextStyle.rich.ehl_subtext_0.width,23);
+  assert.deepEqual({...o,xAxis:undefined},before);
+  assert.equal(o.xAxis[1].axisLabel.formatter('A',1),'A-1');
+  assert.equal((await labels.setOption(o,rules)).reused,5);
+  await labels.setOption(o,[]);
+  const native=calls.at(-1)[0];
+  assert.equal(native.xAxis[1].axisLabel.formatter,o.xAxis[1].axisLabel.formatter);
+  assert.equal(native.xAxis[1].axisLabel.rich.ehl_xAxis_0_.backgroundColor,null);
+  assert.equal(native.title[0].text,'Total');
+});
+
+test('series, marker objects and endpoint pairs share a batch but not bitmap identities',async()=>{
+  const {labels,calls}=harness();
+  const option={series:{type:'line',data:[1,2],markPoint:{data:[{coord:[1,2],value:2}]},
+    markLine:{data:[{yAxis:3},[{coord:[0,1],label:{position:'middle'}},{coord:[1,2]}]]}}};
+  const before=structuredClone(option);
+  const rules=['series','markPoint','markLine'].map(target=>({target,key:p=>p.dataIndex+':'+String(p.value),
+    render:p=>p.target+String(p.value)}));
+  const r=await labels.setOption(option,rules);
+  assert.equal(r.rendered,5);
+  const s=calls[0][0].series;
+  assert.equal(s.data[0].label.formatter,'{htmlTile| }');
+  assert.equal(s.markPoint.data[0].label.rich.htmlTile.height,12);
+  assert.equal(s.markLine.data[0].yAxis,3);
+  assert.equal(s.markLine.data[1][0].label.position,'middle');
+  assert.equal(s.markLine.data[1][0].label.rich.htmlTile.width,23);
+  assert.equal(s.markLine.data[1][1],option.series.markLine.data[1][1]);
+  assert.deepEqual(option,before);
+  const patch=await labels.updateData([{seriesIndex:0,dataIndex:0,data:7}]);
+  assert.equal(patch.reused,4);
+  assert.equal(patch.rendered,1);
+  assert.equal(calls.at(-1)[0].series.data[0].value,7);
+});
+
+test('infer legend names and isolate component errors, duplicates and hidden items',async()=>{
+  const {labels,calls}=harness();
+  const o={title:{show:false,text:'Skip'},legend:{},xAxis:{type:'value'},yAxis:{axisLabel:{show:false},data:['Y']},
+    series:[{name:'Sales',type:'bar',data:[4]}, {name:'Cost',type:'bar',data:[2]}]};
+  const seen=[];
+  const rules=['legend','xAxis','yAxis','title'].map(target=>({target,render:p=>{
+    seen.push(p.name);if(p.name==='Sales')throw Error('bad');return p.name;
+  }}));
+  const r=await labels.setOption(o,rules);
+  assert.deepEqual(seen,['Sales','Cost']);
+  assert.equal(r.rendered,1);
+  assert.equal(r.issues[0].target,'legend');
+  assert.equal(calls[0][0].legend.formatter('Sales'),'Sales');
+  assert.equal(calls[0][0].legend.formatter('Cost'),'{ehl_legend_1| }');
+  assert.equal((await labels.setOption(o,[rules[0],rules[0]])).reason,'error');
+});
+
+test('partial component admission respects the shared budget and returns native labels on SVG',async()=>{
+  const option={xAxis:{data:['A','B'],axisLabel:{formatter:'[{value}]'}},title:{text:'Total'}};
+  const rules=[{target:'xAxis',...rule},{target:'title',priority:()=>10,...rule}];
+  const {labels,calls}=harness({options:{maxLabels:2}});
+  const result=await labels.setOption(option,rules);
+  assert.equal(result.issues[0].target,'xAxis');
+  assert.equal(calls[0][0].xAxis.axisLabel.formatter('B'),'[B]');
+  assert.equal(result.rendered,2);
+  const svg=harness({type:'svg'});
+  assert.equal((await svg.labels.setOption(option,rules)).reason,'unsupported');
+  assert.equal(svg.calls[0][0],option);
+});

@@ -14,6 +14,7 @@ const supported = supportsHtmlLabels();
 const examples = {
   bar: ['各渠道新增用户', '单位为人', '悬停或点击柱子查看标签状态。更新首项时，只重绘该项的四种状态。'],
   pie: ['新增用户来源', '占比', '每个标签显示渠道和用户占比，连接线与避让由 ECharts 计算。'],
+  components: ['渠道目标达成情况', '单位为人', '标题、图例、横轴和两种标注都由 HTML 绘制。点击图例可以隐藏或显示曲线。'],
   scatter: ['渠道转化表现', '访问量 × 转化率', '横轴为访问人数，纵轴为转化率。气泡大小表示新增人数。']
 };
 type ChartType = keyof typeof examples;
@@ -115,7 +116,63 @@ const barTile: LabelRenderer = ({ data, state }) => {
   return el;
 };
 
+// 组合图配置
+function componentOption(items: Channel[]): EChartsOption {
+  const peak = items.reduce((a, b) => a.users > b.users ? a : b);
+  const total = items.reduce((n, item) => n + item.users, 0);
+  return {
+    animation: false, backgroundColor: '#fff',
+    title: {
+      text: total.toLocaleString('en-US') + ' 人', subtext: '渠道合计',
+      left: compact ? 10 : 26, top: 2, itemGap: 3,
+      textStyle: { color: '#242b4b', fontSize: 22 }
+    },
+    legend: { data: ['新增用户'], top: 14, right: compact ? 8 : 26, icon: 'circle', itemWidth: 10 },
+    grid: { left: compact ? 46 : 64, right: compact ? 15 : 44, top: 94, bottom: 60, outerBoundsMode: 'none' },
+    xAxis: {
+      type: 'category', data: channels, axisTick: { show: false },
+      axisLabel: { interval: 0, margin: 12, fontSize: compact ? 10 : 13 },
+      axisLine: { lineStyle: { color: '#8189a0' } }
+    },
+    yAxis: {
+      type: 'value', min: 0, max: 1200, interval: 300, axisLabel: { color: '#69738d' },
+      splitLine: { lineStyle: { color: '#e4e8f2', type: 'dashed' } }
+    },
+    tooltip: { trigger: 'axis' },
+    series: [{
+      type: 'line', name: '新增用户', data: items.map(item => item.users),
+      symbol: 'circle', symbolSize: 9, smooth: .24, lineStyle: { width: 3 },
+      itemStyle: { color: '#5955ed' },
+      areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+        { offset: 0, color: '#5955ed44' }, { offset: 1, color: '#5955ed04' }
+      ]) },
+      markPoint: {
+        symbol: 'circle', symbolSize: 14, itemStyle: { color: '#5955ed' },
+        label: { position: 'top', distance: 7, formatter: '最高 {c}' },
+        data: [{ name: '最高', coord: [peak.name, peak.users], value: peak.users }]
+      },
+      markLine: {
+        symbol: 'none', lineStyle: { color: '#049477', type: 'dashed', width: 1.5 },
+        label: { position: 'insideStartBottom', formatter: '目标 700', color: '#00775d' },
+        data: [{ name: '目标', yAxis: 700 }]
+      }
+    }]
+  };
+}
+
+const componentRenderer: LabelRenderer = ({ target, name, value, dataIndex }) => {
+  const el = document.createElement('div');
+  el.className = 'component-label ' + target;
+  el.textContent = target === 'markPoint' || target === 'markLine' ? name + ' ' + value : name;
+  if (target === 'xAxis') el.style.setProperty('--color', colors[dataIndex]);
+  return el;
+};
+
+const componentRules: LabelRule[] = (['title', 'subtext', 'legend', 'xAxis', 'markPoint', 'markLine'] as const)
+  .map(target => ({ target, cache: 'auto', render: componentRenderer }));
+
 function makeOption(type: ChartType, items: Channel[]): EChartsOption {
+  if (type === 'components') return componentOption(items);
   const data = items.map((item, index) => ({
     name: item.name,
     value: item.users,
@@ -203,7 +260,7 @@ function makeOption(type: ChartType, items: Channel[]): EChartsOption {
 
 function currentChart(): ChartType {
   const hash = location.hash.slice(1);
-  return hash === 'pie' || hash === 'scatter' ? hash : 'bar';
+  return hash === 'pie' || hash === 'scatter' || hash === 'components' ? hash : 'bar';
 }
 
 async function update(patch = false) {
@@ -225,7 +282,7 @@ async function update(patch = false) {
   try {
     const items = makeChannels(type);
     const option = makeOption(type, items);
-    const rule: LabelRule = type === 'bar' ? {
+    const rule: LabelRule | LabelRule[] = type === 'components' ? componentRules : type === 'bar' ? {
       cache: 'auto',
       render: barTile,
       states: { emphasis: barTile, select: barTile, blur: barTile }
@@ -250,7 +307,7 @@ async function update(patch = false) {
       ? '当前浏览器不支持 HTML-in-Canvas，已使用原生富文本。可在支持 drawElementImage 的浏览器中对比两种效果。'
       : fallback ? 'HTML 标签绘制失败（' + result.reason + '），已回退到原生富文本。' : '';
     $('chart').setAttribute('aria-label', title + '。' + items.map(
-      d => d.name + ' ' + d.users + ' 人，' + (type === 'bar' ? '环比 ' + d.change
+      d => d.name + ' ' + d.users + ' 人，' + (type === 'components' ? '目标 700 人' : type === 'bar' ? '环比 ' + d.change
         : type === 'pie' ? '占比 ' + d.percent : '访问 ' + d.visits + ' 人，转化率 ' + d.percent)
     ).join('。'));
     button('patch').disabled = false;

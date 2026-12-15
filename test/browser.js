@@ -110,6 +110,39 @@ async function browserTest() {
     assert(assets.issues?.length===1 && assets.issues[0].dataIndex===1 &&
       images().length===1 && images()[0].style.width===57 && hasColor(255,0,0),'image decode and isolated failure');
 
+    const components={animation:false,title:{text:'Sales',subtext:'Q1'},legend:{data:['Revenue']},
+      grid:{top:85},xAxis:{type:'category',data:['A','B','C']},yAxis:{max:100},
+      series:[{name:'Revenue',type:'line',data:[20,35,50],
+        markPoint:{data:[{name:'peak',coord:[2,50],value:50}]},
+        markLine:{data:[{yAxis:70},[{coord:[0,15]},{coord:[2,15]}]]}}]};
+    const rules=['xAxis','legend','title','subtext','markPoint','markLine'].map((target,i)=>({
+      target,cache:'auto',render:p=>{
+        const node=document.createElement('div');
+        node.style.cssText='background:#1da6ab;width:'+(51+i)+'px;height:18px';
+        node.textContent=p.name;
+        return node;
+      }
+    }));
+    const sizes=()=>images().map(x=>x.style.width).sort().join();
+    const firstComponents=await api.setOption(components,rules,{notMerge:true});
+    assert(firstComponents.rendered===9 && sizes()==='51,51,51,52,53,54,55,56,56',
+      'category, legend, title, subtitle, point and both line forms');
+    assert(images().every(x=>x.style.image.width===x.style.width*3),'component bitmap resolution');
+    assert((await api.setOption(components,rules)).reused===9,'component cache');
+    ec.dispatchAction({type:'legendToggleSelect',name:'Revenue'});
+    assert(ec.getOption().legend[0].selected.Revenue===false && !images().some(x=>x.style.width===55),
+      'native legend selection hides marker');
+    ec.dispatchAction({type:'legendToggleSelect',name:'Revenue'});
+    assert(sizes()==='51,51,51,52,53,54,55,56,56','legend selection restores markers');
+    await api.setOption(components,[]);
+    assert(images().length===0 && ec.getOption().title[0].text==='Sales' &&
+      !ec.getOption().xAxis[0].axisLabel.formatter,'restore component labels on merge');
+    const flipped={animation:false,xAxis:{},yAxis:{type:'category',data:['A','B','C']},
+      series:[{type:'bar',data:[10,30,50]}]};
+    await api.setOption(flipped,{...rules[0],target:'yAxis',filter:p=>p.name!=='B'},{notMerge:true});
+    assert(sizes()==='51,51' && ec.getZr().storage.getDisplayList().some(e=>e.style.text==='B'),
+      'vertical categories with per-label fallback');
+
     let renders=0;
     const many={animation:false,xAxis:{},yAxis:{},series:[{type:'scatter',progressive:0,
       data:Array.from({length:500},(_,i)=>[i,i%10]),label:{show:true}}]};

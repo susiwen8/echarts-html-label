@@ -11,8 +11,12 @@ export interface UpdateOptions {
   lazyUpdate?: boolean;
   silent?: boolean;
 }
+export type LabelTarget = 'series' | 'xAxis' | 'yAxis' | 'legend' | 'title' | 'subtext' | 'markPoint' | 'markLine';
 export type LabelState = 'normal' | 'emphasis' | 'select' | 'blur';
 export interface LabelParams {
+  readonly target: LabelTarget;
+  readonly componentIndex: number;
+  /** -1 for axes, legend and title. */
   readonly seriesIndex: number;
   readonly dataIndex: number;
   readonly name: string;
@@ -25,6 +29,8 @@ export interface LabelParams {
 }
 export type LabelRenderer = (params: LabelParams) => HTMLElement | string | null;
 export interface LabelRule {
+  target?: LabelTarget;
+  componentIndex?: number;
   seriesIndex?: number;
   width?: number;
   height?: number;
@@ -52,6 +58,8 @@ export interface Options {
   overflowStrategy?: 'partial' | 'priority' | 'fallback';
 }
 export interface LabelIssue {
+  target: LabelTarget;
+  componentIndex: number;
   seriesIndex: number;
   dataIndex: number;
   state: LabelState;
@@ -213,7 +221,7 @@ function parameters(s: Dict, names: string[], data: unknown, seriesIndex: number
   const name = (record(item) ? item.name : undefined) ?? encoded.itemName?.[0]
     ?? (typeof encoded.x?.[0] === 'string' ? encoded.x[0] : undefined)
     ?? (typeof encoded.y?.[0] === 'string' ? encoded.y[0] : undefined);
-  return {seriesIndex,dataIndex,data,value,name:String(name ?? ''),state:'normal',dimensionNames:names,encoded};
+  return {target:'series',componentIndex:seriesIndex,seriesIndex,dataIndex,data,value,name:String(name ?? ''),state:'normal',dimensionNames:names,encoded};
 }
 
 function inViewport(option: Dict, s: Dict, p: LabelParams): boolean {
@@ -231,17 +239,76 @@ function inViewport(option: Dict, s: Dict, p: LabelParams): boolean {
   return true;
 }
 
+type ComponentTarget = Exclude<LabelTarget,'series'|'markPoint'|'markLine'>;
+function isComponent(target: LabelTarget): target is ComponentTarget {
+  return target !== 'series' && target !== 'markPoint' && target !== 'markLine';
+}
+
+function legendNames(option: Dict) {
+  const names = new Set<string>();
+  for (const s of sources(option)) {
+    if (s.type === 'pie' || s.type === 'funnel') {
+      for (const item of array<Dict>(s.data)) if (item?.name) names.add(String(item.name));
+    } else if (s.name) names.add(String(s.name));
+  }
+  return [...names];
+}
+
+// Collect only labels with a known identity before setOption. Numeric ticks and
+// computed marker statistics belong to the subsequent ECharts layout pass.
+function componentParams(option: Dict, target: Exclude<LabelTarget,'series'>, index: number): LabelParams[] {
+  const component = isComponent(target);
+  const model = component
+    ? array<Dict>(option[target === 'subtext' ? 'title' : target])[index]
+    : sources(option)[index]?.[target];
+  if (!model || model.show === false) return [];
+  const axis = target === 'xAxis' || target === 'yAxis';
+  if (axis && (model.axisLabel?.show === false || (model.type && model.type !== 'category'))) return [];
+  const rows = target === 'title' ? [model.text] : target === 'subtext' ? [model.subtext]
+    : target === 'legend' ? model.data ?? legendNames(option) : model.data;
+  const params: LabelParams[] = [];
+  if (!Array.isArray(rows)) return params;
+  const seen = new Set<string>();
+  rows.forEach((data, dataIndex) => {
+    if (data == null) return;
+    const item = target === 'markLine' && Array.isArray(data) ? data[0] : data;
+    if (item == null || (!component && (item.label?.show ?? model.label?.show) === false)) return;
+    const value = component ? (record(item) ? (axis ? item.value : item.name) : item)
+      : item.value ?? item.yAxis ?? item.xAxis ?? item.coord;
+    const name = String(component ? value ?? '' : item.name ?? item.type ?? value ?? '');
+    if (component && (!name || seen.has(name))) return;
+    seen.add(name);
+    params.push({target,componentIndex:index,seriesIndex:component ? -1 : index,dataIndex,data,
+      value,name,state:'normal',dimensionNames:[],encoded:{}});
+  });
+  return params;
+}
+
 function collect(option: Dict, rules: LabelRule[], fail: (p:LabelParams,e:unknown)=>void, rank: boolean) {
   const series = sources(option).slice();
-  const used = new Set<number>();
+  const used = new Set<string>();
   const targets: Target[] = [];
   const materialized = new Set<number>();
   for (const rule of rules) {
-    const si = positive(rule.seriesIndex ?? 0, 'seriesIndex', true);
-    if (used.has(si)) throw new TypeError('Duplicate rule for series ' + si);
-    used.add(si);
+    const target = rule.target ?? 'series';
+    const si = isComponent(target) ? positive(rule.componentIndex ?? 0,'componentIndex',true)
+      : positive(rule.seriesIndex ?? 0,'seriesIndex',true);
+    const key = target + '/' + si;
+    if (used.has(key)) throw new TypeError('Duplicate rule for ' + key);
+    used.add(key);
     if (rule.width !== undefined) positive(rule.width, 'width');
     if (rule.height !== undefined) positive(rule.height, 'height');
+    if (target !== 'series') {
+      for (const params of componentParams(option,target,si)) {
+        try {
+          if (rule.visible?.(params) === false || rule.filter?.(params) === false) continue;
+          const priority = rule.priority?.(params) ?? 0;
+          if (!Number.isFinite(priority)) throw new TypeError('Invalid priority');
+          targets.push({params,rule,priority});
+        } catch (error) { fail(params,error); }
+      }
+      continue;
+    }
     const resolved = resolveSeries(option,si);
     if (!resolved) continue;
     const {series:s, names, rows} = resolved;
@@ -275,12 +342,106 @@ function tileFor(target: Target) {
   return source && ('image' in source ? source : source.tile);
 }
 
+function tokenStyle({width,height,image}: Tile) {
+  return {width,height,lineHeight:height,padding:0,backgroundColor:{image}};
+}
+
+interface ComponentPatch {
+  target: ComponentTarget;
+  index: number;
+  keys: string[];
+  original: unknown;
+}
+
+// Keep the real category and legend names intact for zoom, selection and events.
+// ECharts deep-merges rich styles. Release stale canvases even on partial fallback.
+function applyComponents(option: Dict, targets: Target[], previous: ComponentPatch[]) {
+  if (!previous.length && !targets.some(t => isComponent(t.params.target))) {
+    return {next:option,patches:[]};
+  }
+  const groups = new Map<string,Target[]>();
+  const patches: ComponentPatch[] = [];
+  let next = option;
+  for (const entry of targets) {
+    const {target,componentIndex} = entry.params;
+    if (!isComponent(target) || !tileFor(entry)) continue;
+    const key = target + '/' + componentIndex;
+    if (!groups.has(key)) groups.set(key,[]);
+    groups.get(key)!.push(entry);
+  }
+  const prior = new Map(previous.map(p => [p.target + '/' + p.index,p]));
+  for (const key of new Set([...groups.keys(),...prior.keys()])) {
+    const entries = groups.get(key) ?? [];
+    const old = prior.get(key);
+    const target = (entries[0]?.params.target ?? old!.target) as ComponentTarget;
+    const index = entries[0]?.params.componentIndex ?? old!.index;
+    const component = target === 'subtext' ? 'title' : target;
+    const models = array<Dict>(next[component]).slice();
+    const model = models[index];
+    if (!model) {
+      if (old) patches.push(old);
+      continue;
+    }
+    const axis = target === 'xAxis' || target === 'yAxis';
+    const styleKey = axis ? 'axisLabel' : target === 'subtext' ? 'subtextStyle' : 'textStyle';
+    const field = target === 'title' ? 'text' : target === 'subtext' ? 'subtext' : 'formatter';
+    const style = model[styleKey] ?? {};
+    const original = (axis ? style : model)[field];
+    const rich = {...style.rich};
+    const tokens = new Map<string,string>();
+    const keys: string[] = [];
+    for (const entry of entries) {
+      let token = 'ehl_' + target + '_' + entry.params.dataIndex;
+      while (Object.prototype.hasOwnProperty.call(rich,token)) token += '_';
+      keys.push(token);
+      rich[token] = tokenStyle(tileFor(entry)!);
+      tokens.set(entry.params.name,'{' + token + '| }');
+    }
+    for (const token of old?.keys ?? []) {
+      if (!(token in rich)) rich[token] = {backgroundColor:null};
+    }
+    let value = original ?? (field === 'formatter' ? null : old?.original ?? '');
+    if (entries.length) {
+      patches.push({target,index,keys,original});
+      value = field === 'formatter' ? function(this: unknown, name: unknown, ...args: unknown[]) {
+        const text = String(name);
+        const token = tokens.get(text);
+        if (token) return token;
+        if (typeof original === 'function') return original.call(this,name,...args);
+        return typeof original === 'string' ? original.replace(axis ? '{value}' : '{name}',text) : text;
+      } : tokens.get(String(original));
+    }
+    const updated = {...style,rich};
+    models[index] = axis ? {...model,axisLabel:{...updated,formatter:value}}
+      : {...model,[field]:value,[styleKey]:updated};
+    next = {...next,[component]:Array.isArray(next[component]) ? models : models[0]};
+  }
+  return {next,patches};
+}
+
 function applyTiles(option: Dict, series: Dict[], targets: Target[], materialized: Set<number>) {
   const copied = new Set<number>();
+  const markers = new Set<string>();
   for (const target of targets) {
     const tile = tileFor(target);
-    if (!tile) continue;
-    const {seriesIndex:si,dataIndex:di,state} = target.params;
+    if (!tile || isComponent(target.params.target)) continue;
+    const {seriesIndex:si,dataIndex:di,state,target:kind} = target.params;
+    if (kind === 'markPoint' || kind === 'markLine') {
+      const id = kind + '/' + si;
+      const mark = series[si][kind];
+      if (!markers.has(id)) {
+        series[si] = {...series[si],[kind]:{...mark,data:mark.data.slice()}};
+        markers.add(id);
+      }
+      const data = series[si][kind].data;
+      const pair = Array.isArray(data[di]);
+      const item = pair ? data[di][0] : data[di];
+      const label = {...item.label,formatter:'{htmlTile| }',show:true,
+        rich:{...item.label?.rich,htmlTile:tokenStyle(tile)}};
+      const updated = {...item,label};
+      data[di] = pair ? [updated,...data[di].slice(1)] : updated;
+      continue;
+    }
     if (!copied.has(si)) {
       series[si] = {...series[si], data:series[si].data.slice()};
       copied.add(si);
@@ -288,12 +449,13 @@ function applyTiles(option: Dict, series: Dict[], targets: Target[], materialize
     const data = series[si].data;
     const item = record(data[di]) ? data[di] : {value:data[di]};
     const base = state === 'normal' ? item : item[state] || {};
-    const {image,width,height} = tile;
+    const {width,height} = tile;
     const label = {...base.label,show:true,formatter:'{htmlTile| }',
       padding:0,borderWidth:0,backgroundColor:'transparent',width,height,lineHeight:height,
-      rich:{...base.label?.rich,htmlTile:{width,height,lineHeight:height,padding:0,backgroundColor:{image}}}};
+      rich:{...base.label?.rich,htmlTile:tokenStyle(tile)}};
     data[di] = state === 'normal' ? {...item,label} : {...item,[state]:{...base,label}};
   }
+  if (!copied.size && !markers.size) return {datasets:new Set<number>(),option};
   const original = sources(option);
   // A materialized series stops consuming an auto-encode slot. Pin sibling
   // mappings explicitly so they do not silently shift to the preceding column.
@@ -301,6 +463,9 @@ function applyTiles(option: Dict, series: Dict[], targets: Target[], materialize
   const shared = new Set([...datasets].map(i => datasetIndex(option,original[i])));
   const next = original.map((s,i) => {
     if (copied.has(i)) return series[i];
+    // A marker-only rule must not materialize its host dataset.
+    if (markers.has('markPoint/' + i)) s = {...s,markPoint:series[i].markPoint};
+    if (markers.has('markLine/' + i)) s = {...s,markLine:series[i].markLine};
     if (s.data != null || s.encode || !cartesian.includes(s.type)) return s;
     const index = datasetIndex(option,s);
     if (!shared.has(index)) return s;
@@ -586,6 +751,7 @@ export function createHtmlLabels(chart: Chart, options: Options = {}) {
   let nextId = 0;
   let last: {option:Dict; rules:LabelRule[]} | undefined;
   let staged: Dict | undefined;
+  let previousComponents: ComponentPatch[] = [];
   let previousDatasets = new Set<number>();
   let environment = '';
   let fontSet: FontFaceSet | undefined;
@@ -616,7 +782,7 @@ export function createHtmlLabels(chart: Chart, options: Options = {}) {
 
   function cacheKey(rule: LabelRule, params: LabelParams, render: LabelRenderer) {
     if (rule.cache === false) return;
-    const prefix = [params.seriesIndex,params.state,rule.width,rule.height,rule.version];
+    const prefix = [params.target,params.componentIndex,params.state,rule.width,rule.height,rule.version];
     if (rule.key) {
       const id = rule.key(params);
       if (typeof id !== 'string' && !Number.isFinite(id)) throw new TypeError('Invalid cache key');
@@ -630,11 +796,11 @@ export function createHtmlLabels(chart: Chart, options: Options = {}) {
   async function prepare(option: Dict, rules: LabelRule[], signal: AbortSignal) {
     const issues: LabelIssue[] = [];
     function fail(p:LabelParams,error:unknown) {
-      const {seriesIndex,dataIndex,state} = p;
-      issues.push({seriesIndex,dataIndex,state,reason:reason(error),error});
+      const {target,componentIndex,seriesIndex,dataIndex,state} = p;
+      issues.push({target,componentIndex,seriesIndex,dataIndex,state,reason:reason(error),error});
     }
     const native = (why: Result['reason']) => ({
-      option, datasets:new Set<number>(), result:{mode:'native',rendered:0,reused:0,reason:why,
+      option, targets:[] as Target[], datasets:new Set<number>(), result:{mode:'native',rendered:0,reused:0,reason:why,
         ...(issues.length ? {issues,error:issues[0].error} : {})} as Result
     });
     if (!rules.length) return native('disabled');
@@ -656,7 +822,7 @@ export function createHtmlLabels(chart: Chart, options: Options = {}) {
       if (signal.aborted) break;
       if (atomic && issues.length) return native(issues[0].reason);
       try {
-        const row = params.seriesIndex + '/' + params.dataIndex;
+        const row = params.target + '/' + params.componentIndex + '/' + params.dataIndex;
         if (admitted.size >= max && !admitted.has(row)) throw new Limit('maxLabels');
         const render = params.state === 'normal' ? rule.render : rule.states![params.state]!;
         const key = cacheKey(rule,params,render);
@@ -711,7 +877,7 @@ export function createHtmlLabels(chart: Chart, options: Options = {}) {
     const {option:applied,datasets} = applyTiles(option,series,targets,materialized);
     const result: Result = {mode:'html',rendered,reused:count-rendered};
     if (issues.length) result.issues = issues;
-    return {option:applied,datasets,result};
+    return {option:applied,targets,datasets,result};
   }
 
   async function submit(option: object, rules: LabelRule | LabelRule[], opts?: UpdateOptions): Promise<Result> {
@@ -721,15 +887,15 @@ export function createHtmlLabels(chart: Chart, options: Options = {}) {
     active = job;
     try {
       const list = Array.isArray(rules) ? rules : [rules];
-      let prepared: {option:Dict; datasets:Set<number>; result:Result};
+      let prepared: {option:Dict; targets:Target[]; datasets:Set<number>; result:Result};
       try {
         prepared = await prepare(option,list,job.signal);
       } catch (error) {
-        prepared = {option,datasets:new Set(),result:{mode:'native',rendered:0,reused:0,error,reason:reason(error)}};
+        prepared = {option,targets:[],datasets:new Set(),result:{mode:'native',rendered:0,reused:0,error,reason:reason(error)}};
       }
       if (job.signal.aborted || disposed || chart.isDisposed?.())
         return {mode:'cancelled',rendered:0,reused:0};
-      let next = prepared.option;
+      let {next,patches} = applyComponents(prepared.option,prepared.targets,opts?.notMerge ? [] : previousComponents);
       if (!opts?.notMerge && previousDatasets.size && next.series) {
         // Clear the generated series.data on merge when switching back to dataset.
         const series = sources(next).map((s,i) => previousDatasets.has(i)
@@ -740,6 +906,7 @@ export function createHtmlLabels(chart: Chart, options: Options = {}) {
       chart.setOption(next,opts);
       last = {option,rules:list};
       previousDatasets = prepared.datasets;
+      previousComponents = patches;
       return prepared.result;
     } finally {
       if (active === job) active = undefined;
@@ -767,6 +934,7 @@ export function createHtmlLabels(chart: Chart, options: Options = {}) {
     dispose() {
       disposed = true;
       last = undefined;
+      previousComponents = [];
       fontSet?.removeEventListener('loadingdone',invalidate);
       fontSet?.removeEventListener('loadingerror',invalidate);
       clearCache();
