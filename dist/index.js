@@ -1,3 +1,5 @@
+import { axisPatch, numericRules, watchTicks } from './ticks.js';
+import { createOverlay, makeSlot } from './overlay.js';
 class Limit extends Error {
 }
 class Timeout extends Error {
@@ -173,7 +175,7 @@ function legendNames(option) {
 }
 // Collect only labels with a known identity before setOption. Numeric ticks and
 // computed marker statistics belong to the subsequent ECharts layout pass.
-function componentParams(option, target, index) {
+function componentParams(option, target, index, ticks) {
     const component = isComponent(target);
     const model = component
         ? array(option[target === 'subtext' ? 'title' : target])[index]
@@ -181,9 +183,9 @@ function componentParams(option, target, index) {
     if (!model || model.show === false)
         return [];
     const axis = target === 'xAxis' || target === 'yAxis';
-    if (axis && (model.axisLabel?.show === false || (model.type && model.type !== 'category')))
+    if (axis && (model.axisLabel?.show === false || (!ticks && model.type && model.type !== 'category')))
         return [];
-    const rows = target === 'title' ? [model.text] : target === 'subtext' ? [model.subtext]
+    const rows = ticks ? ticks.values : target === 'title' ? [model.text] : target === 'subtext' ? [model.subtext]
         : target === 'legend' ? model.data ?? legendNames(option) : model.data;
     const params = [];
     if (!Array.isArray(rows))
@@ -206,7 +208,7 @@ function componentParams(option, target, index) {
     });
     return params;
 }
-function collect(option, rules, fail, rank) {
+function collect(option, rules, fail, rank, ticks) {
     const series = sources(option).slice();
     const used = new Set();
     const targets = [];
@@ -219,12 +221,21 @@ function collect(option, rules, fail, rank) {
         if (used.has(key))
             throw new TypeError('Duplicate rule for ' + key);
         used.add(key);
+        if (typeof rule.layout === 'object') {
+            for (const [name, value] of Object.entries(rule.layout)) {
+                if (!Number.isFinite(value) || value < 0)
+                    throw new RangeError('layout.' + name);
+            }
+        }
         if (rule.width !== undefined)
             positive(rule.width, 'width');
         if (rule.height !== undefined)
             positive(rule.height, 'height');
         if (target !== 'series') {
-            for (const params of componentParams(option, target, si)) {
+            const axis = ticks?.find(t => t.key === key);
+            if (ticks && !axis)
+                continue;
+            for (const params of componentParams(option, target, si, axis)) {
                 try {
                     if (rule.visible?.(params) === false || rule.filter?.(params) === false)
                         continue;
@@ -276,6 +287,8 @@ function collect(option, rules, fail, rank) {
     return { series, targets, materialized };
 }
 function tileFor(target) {
+    if (target.slot)
+        return { ...target.slot.tile, image: target.slot.anchor };
     const source = target.source;
     return source && ('image' in source ? source : source.tile);
 }
@@ -284,7 +297,7 @@ function tokenStyle({ width, height, image }) {
 }
 // Keep the real category and legend names intact for zoom, selection and events.
 // ECharts deep-merges rich styles. Release stale canvases even on partial fallback.
-function applyComponents(option, targets, previous) {
+function applyComponents(option, targets, previous, ticks) {
     if (!previous.length && !targets.some(t => isComponent(t.params.target))) {
         return { next: option, patches: [] };
     }
@@ -337,6 +350,7 @@ function applyComponents(option, targets, previous) {
         let value = original ?? (field === 'formatter' ? null : old?.original ?? '');
         if (entries.length) {
             patches.push({ target, index, keys, original });
+            const numeric = ticks?.find(t => t.key === key);
             value = field === 'formatter' ? function (name, ...args) {
                 const text = String(name);
                 const token = tokens.get(text);
@@ -344,7 +358,8 @@ function applyComponents(option, targets, previous) {
                     return token;
                 if (typeof original === 'function')
                     return original.call(this, name, ...args);
-                return typeof original === 'string' ? original.replace(axis ? '{value}' : '{name}', text) : text;
+                const fallback = numeric ? numeric.format(Number(name)) : text;
+                return typeof original === 'string' ? original.replace(axis ? '{value}' : '{name}', fallback) : fallback;
             } : tokens.get(String(original));
         }
         const updated = { ...style, rich };
@@ -702,6 +717,8 @@ function fingerprint(value) {
     }
 }
 export function createHtmlLabels(chart, options = {}) {
+    const overlay = createOverlay(chart);
+    let generation = 0;
     const max = positive(options.maxLabels ?? 5000, 'maxLabels', true);
     const entries = positive(options.maxCacheEntries ?? 512, 'maxCacheEntries', true);
     const budget = positive(options.maxBytes ?? 32 * 1024 * 1024, 'maxBytes');
@@ -710,6 +727,7 @@ export function createHtmlLabels(chart, options = {}) {
     if (!Number.isFinite(ratio) || ratio <= 0 || ratio > 8)
         throw new RangeError('pixelRatio');
     let active;
+    let latest;
     let disposed = false;
     const lru = new Map();
     let bytes = 0;
@@ -728,6 +746,7 @@ export function createHtmlLabels(chart, options = {}) {
     }
     function clearCache() {
         active?.abort();
+        watcher?.cancel();
         staged = undefined;
         invalidate();
     }
@@ -738,10 +757,12 @@ export function createHtmlLabels(chart, options = {}) {
     let last;
     let staged;
     let previousComponents = [];
+    let watcher;
     let previousDatasets = new Set();
     let environment = '';
     let fontSet;
     function invalidate() {
+        generation++;
         lru.clear();
         bytes = 0;
     }
@@ -780,7 +801,7 @@ export function createHtmlLabels(chart, options = {}) {
             renderIds.set(render, ++nextId);
         return fingerprint([...prefix, 'auto', renderIds.get(render), params]);
     }
-    async function prepare(option, rules, signal) {
+    async function prepare(option, rules, signal, ticks, reserved = { rows: 0, bytes: 0, rendered: 0 }) {
         const issues = [];
         function fail(p, error) {
             const { target, componentIndex, seriesIndex, dataIndex, state } = p;
@@ -800,7 +821,9 @@ export function createHtmlLabels(chart, options = {}) {
         if (!support)
             return native('unsupported');
         checkEnvironment(doc);
-        const { series, targets, materialized } = collect(option, rules, fail, options.overflowStrategy === 'priority');
+        const { series, targets, materialized } = collect(option, rules, fail, options.overflowStrategy === 'priority', ticks);
+        const live = new Set();
+        const canMount = rules.some(r => r.interactive || r.layout) && overlay.available();
         const queued = new Map();
         const pending = [];
         const order = new Set();
@@ -814,11 +837,26 @@ export function createHtmlLabels(chart, options = {}) {
                 return native(issues[0].reason);
             try {
                 const row = params.target + '/' + params.componentIndex + '/' + params.dataIndex;
-                if (admitted.size >= max && !admitted.has(row))
+                if (admitted.size + reserved.rows >= max && !admitted.has(row))
                     throw new Limit('maxLabels');
                 const render = params.state === 'normal' ? rule.render : rule.states[params.state];
-                const key = cacheKey(rule, params, render);
-                if (key !== undefined) {
+                const mount = !!(rule.interactive || rule.layout);
+                if (mount && !canMount)
+                    throw new Error('Live labels require a chart in a Canvas viewport');
+                let key = cacheKey(rule, params, render);
+                if (key !== undefined && mount) {
+                    // DOM listeners and focus are local to one label, even if explicit bitmap keys match.
+                    key = JSON.stringify([generation, row, key]);
+                    const slot = overlay.lookup(key);
+                    if (slot) {
+                        target.slot = slot;
+                        target.source = slot.tile;
+                        order.add(slot.tile);
+                        admitted.add(row);
+                        continue;
+                    }
+                }
+                if (key !== undefined && !mount) {
                     const hit = lru.get(key);
                     if (hit) {
                         order.add(hit);
@@ -834,7 +872,7 @@ export function createHtmlLabels(chart, options = {}) {
                         continue;
                     }
                 }
-                if (pending.length >= unique)
+                if (pending.length + reserved.rendered >= unique)
                     throw new Limit('maxUniqueLabels');
                 const content = render(params);
                 if (content === null)
@@ -842,7 +880,9 @@ export function createHtmlLabels(chart, options = {}) {
                 const task = createTask(doc, rule, content, key);
                 pending.push(task);
                 order.add(task);
-                if (key !== undefined)
+                if (mount)
+                    live.add(task);
+                else if (key !== undefined)
                     queued.set(key, task);
                 admitted.add(row);
                 target.source = task;
@@ -854,12 +894,26 @@ export function createHtmlLabels(chart, options = {}) {
         if (atomic && issues.length)
             return native(issues[0].reason);
         if (!signal.aborted && pending.length) {
-            await rasterize(doc, support, pending, order, rejected, ratio, budget, timeout, options.waitForAssets !== false, signal);
+            await rasterize(doc, support, pending, order, rejected, ratio, budget - reserved.bytes, timeout, options.waitForAssets !== false, signal);
+        }
+        if (!pending.length) {
+            let remaining = budget - reserved.bytes;
+            for (const tile of order)
+                if ('image' in tile) {
+                    if (tile.bytes > remaining)
+                        rejected.add(tile);
+                    else
+                        remaining -= tile.bytes;
+                }
         }
         let count = 0;
         for (const target of targets) {
             const task = target.source;
+            if (task && 'tile' in task && task.tile && live.has(task)) {
+                target.slot = makeSlot(task.box, task.tile, task.key);
+            }
             if (task && 'image' in task && rejected.has(task)) {
+                target.slot = undefined;
                 target.source = undefined;
                 fail(target.params, new Limit('Bitmap budget'));
             }
@@ -876,7 +930,7 @@ export function createHtmlLabels(chart, options = {}) {
                 if (!task.tile)
                     continue;
                 rendered++;
-                if (task.key !== undefined)
+                if (!live.has(task) && task.key !== undefined)
                     cache(task.key, task.tile);
             }
         const { option: applied, datasets } = applyTiles(option, series, targets, materialized);
@@ -885,10 +939,20 @@ export function createHtmlLabels(chart, options = {}) {
             result.issues = issues;
         return { option: applied, targets, datasets, result };
     }
-    async function submit(option, rules, opts) {
+    function submit(option, rules, opts) {
+        const task = runSubmit(option, rules, opts);
+        latest = task;
+        const release = () => { if (latest === task)
+            latest = undefined; };
+        task.then(release, release);
+        return task;
+    }
+    async function runSubmit(option, rules, opts) {
         if (disposed || chart.isDisposed?.())
             throw new Error('Disposed');
         active?.abort();
+        watcher?.stop();
+        watcher = undefined;
         const job = new AbortController();
         active = job;
         try {
@@ -910,10 +974,56 @@ export function createHtmlLabels(chart, options = {}) {
                 next = { ...next, series: Array.isArray(next.series) ? series : series[0] };
             }
             // A failed chart commit must not become the base of later patches.
-            chart.setOption(next, opts);
+            const axes = numericRules(option, list);
+            const watch = axes.length && (prepared.result.mode === 'html' || prepared.result.reason === 'empty');
+            const needsGeometry = watch || prepared.targets.some(t => !!t.slot);
+            chart.setOption(next, needsGeometry && opts?.lazyUpdate ? { ...opts, lazyUpdate: false } : opts);
+            const liveItems = (targets) => targets.filter(t => t.slot).map(t => ({ ...t.slot, rule: t.rule, priority: t.priority, params: t.params }));
+            const slots = liveItems(prepared.targets);
+            overlay.commit(slots);
             last = { option, rules: list };
             previousDatasets = prepared.datasets;
             previousComponents = patches;
+            if (watch) {
+                const tiles = new Set();
+                const rows = new Set();
+                for (const t of prepared.targets) {
+                    const tile = tileFor(t);
+                    if (!tile)
+                        continue;
+                    tiles.add(t.slot?.tile ?? tile);
+                    rows.add([t.params.target, t.params.componentIndex, t.params.dataIndex].join('/'));
+                }
+                const reserved = { rows: rows.size, rendered: prepared.result.rendered,
+                    bytes: [...tiles].reduce((sum, t) => sum + t.bytes, 0) };
+                let tickPatches = [];
+                watcher = watchTicks(chart, axes, async (ticks, signal) => {
+                    const batch = await prepare(option, axes, signal, ticks, reserved);
+                    if (signal.aborted || chart.isDisposed?.() || disposed) {
+                        return { mode: 'cancelled', rendered: 0, reused: 0 };
+                    }
+                    const update = applyComponents(option, batch.targets, tickPatches, ticks);
+                    if (tickPatches.length || update.patches.length) {
+                        chart.setOption(axisPatch(update.next, axes), { silent: true });
+                        overlay.commit([...slots, ...liveItems(batch.targets)]);
+                    }
+                    tickPatches = update.patches;
+                    previousComponents = [...patches, ...tickPatches];
+                    return batch.result;
+                });
+                const axis = await watcher.refresh();
+                if (job.signal.aborted || disposed || chart.isDisposed?.())
+                    return { mode: 'cancelled', rendered: 0, reused: 0 };
+                if (axis) {
+                    const base = prepared.result;
+                    if (base.mode === 'native')
+                        return axis;
+                    base.rendered += axis.rendered;
+                    base.reused += axis.reused;
+                    if (axis.issues)
+                        base.issues = [...base.issues ?? [], ...axis.issues];
+                }
+            }
             return prepared.result;
         }
         finally {
@@ -943,9 +1053,33 @@ export function createHtmlLabels(chart, options = {}) {
     }
     return {
         setOption, updateData, clearCache,
+        async whenReady() {
+            if (disposed || chart.isDisposed?.())
+                throw new Error('Disposed');
+            // A superseding update or zoom can replace the promise while we await it.
+            for (;;) {
+                if (latest) {
+                    await latest;
+                    continue;
+                }
+                const current = watcher;
+                const pending = current?.refresh();
+                await pending;
+                if (!latest && current === watcher && pending === current?.refresh())
+                    return;
+            }
+        },
+        getDataURL(opts) {
+            if (disposed)
+                throw new Error('Disposed');
+            return overlay.getDataURL(opts);
+        },
         getCacheStats: () => ({ entries: lru.size, bytes }),
         dispose() {
             disposed = true;
+            watcher?.stop();
+            watcher = undefined;
+            overlay.dispose();
             last = undefined;
             previousComponents = [];
             fontSet?.removeEventListener('loadingdone', invalidate);

@@ -39,6 +39,25 @@ async function checkDemo(browser) {
     assert.equal(await page.locator('[data-file][aria-pressed=true]').getAttribute('data-file'), 'demo.ts');
     assert.match(await page.locator('#sourceCode .current').textContent(), /组合图配置/);
     console.log('PASS component demo first repeat and TypeScript source');
+    await page.locator('#toggleSource').click();
+    await page.locator('a[href="#interactive"]').click();
+    const card = page.locator('.live-card').filter({hasText:'自然搜索'});
+    const button = card.locator('button');
+    await button.click();
+    assert.match(await page.locator('#detail').textContent(), /自然搜索/);
+    const next = page.locator('.live-card').filter({hasText:'内容推荐'}).locator('button');
+    await next.focus();
+    await page.keyboard.press('Enter');
+    assert.match(await page.locator('#detail').textContent(), /内容推荐/);
+    const box = await card.locator('span').boundingBox();
+    await page.mouse.move(box.x+1,box.y+box.height/2);
+    await page.mouse.down();
+    await page.mouse.move(box.x+box.width-1,box.y+box.height/2,{steps:10});
+    await page.mouse.up();
+    assert.ok(await page.evaluate(()=>getSelection().toString().length>0),'real drag selection');
+    await page.locator('#richMode').click();
+    await page.waitForSelector('[data-ehl-layer]',{state:'detached'});
+    console.log('PASS pointer, keyboard, text selection and live demo teardown');
   } finally {
     await page.close();
   }

@@ -14,6 +14,7 @@ const supported = supportsHtmlLabels();
 const examples = {
   bar: ['各渠道新增用户', '单位为人', '悬停或点击柱子查看标签状态。更新首项时，只重绘该项的四种状态。'],
   pie: ['新增用户来源', '占比', '每个标签显示渠道和用户占比，连接线与避让由 ECharts 计算。'],
+  interactive: ['渠道转化明细', '访问量 × 转化率', '点击详情或用 Tab 和 Enter 打开明细。可拖选卡片文字，拖动下方滑块查看数值刻度和标签如何更新。'],
   components: ['渠道目标达成情况', '单位为人', '标题、图例、横轴和两种标注都由 HTML 绘制。点击图例可以隐藏或显示曲线。'],
   scatter: ['渠道转化表现', '访问量 × 转化率', '横轴为访问人数，纵轴为转化率。气泡大小表示新增人数。']
 };
@@ -116,6 +117,77 @@ const barTile: LabelRenderer = ({ data, state }) => {
   return el;
 };
 
+// 交互图配置
+function interactiveOption(items: Channel[]): EChartsOption {
+  return {
+    animation: false, backgroundColor: '#fff',
+    grid: { top: 64, bottom: 80, left: compact ? 42 : 72, right: compact ? 28 : 62, outerBoundsMode: 'none' },
+    xAxis: {
+      type: 'value', min: 3000, max: 24000, splitNumber: compact ? 4 : 7,
+      axisLabel: { formatter: (n: number) => n / 1000 + 'k', margin: 12, hideOverlap: true },
+      splitLine: { lineStyle: { color: '#edf0f7' } }
+    },
+    yAxis: {
+      type: 'value', min: 0, max: 10, interval: 2,
+      axisLabel: { formatter: '{value}%', color: '#66748d' },
+      splitLine: { lineStyle: { type: 'dashed', color: '#e2e7f3' } }
+    },
+    dataZoom: [{
+      type: 'slider', xAxisIndex: 0, filterMode: 'filter', bottom: 8, height: 20,
+      brushSelect: false, showDetail: false, minValueSpan: 3000, fillerColor: '#5955ed1c'
+    }],
+    series: [{
+      type: 'scatter', symbolSize: compact ? 12 : 18,
+      label: { show: true, position: 'top', distance: 7, formatter: '{b}', color: '#394967' },
+      data: items.map(item => ({
+        name: item.name, value: [item.visits, item.rate, item.users],
+        itemStyle: { color: item.color, opacity: 1, borderColor: '#fff', borderWidth: 2 }
+      }))
+    }]
+  };
+}
+
+const liveCard: LabelRenderer = ({ name, value, dataIndex }) => {
+  const [visits, rate, users] = value as number[];
+  const card = document.createElement('div');
+  card.className = 'live-card';
+  card.style.setProperty('--channel', colors[dataIndex]);
+  const text = document.createElement('span');
+  text.textContent = name;
+  const detail = document.createElement('button');
+  detail.type = 'button';
+  detail.textContent = '详情';
+  detail.setAttribute('aria-label', name + '详情');
+  detail.setAttribute('aria-controls', 'detail');
+  detail.onclick = () => {
+    $('detail').textContent = name + '　访问 ' + visits.toLocaleString('en-US') + ' 人，新增 '
+      + users + ' 人，转化率 ' + rate.toFixed(2) + '%';
+  };
+  card.append(text, detail);
+  return card;
+};
+
+const interactiveRules: LabelRule[] = [
+  {
+    interactive: true, render: liveCard, cache: 'auto',
+    priority: p => (p.value as number[])[2],
+    anchor: p => {
+      const [x, y] = chart.convertToPixel({ seriesIndex: p.seriesIndex }, (p.value as number[]).slice(0, 2));
+      return [x, y];
+    },
+    layout: { gap: 5, padding: 6, maxShift: 108 }
+  },
+  {
+    target: 'xAxis', ticks: 'auto', key: p => String(p.value),
+    render: p => {
+      const badge = document.createElement('span');
+      badge.className = 'tick-badge';
+      badge.textContent = Number((Number(p.value) / 1000).toFixed(2)) + 'k';
+      return badge;
+    }
+  }
+];
+
 // 组合图配置
 function componentOption(items: Channel[]): EChartsOption {
   const peak = items.reduce((a, b) => a.users > b.users ? a : b);
@@ -172,6 +244,7 @@ const componentRules: LabelRule[] = (['title', 'subtext', 'legend', 'xAxis', 'ma
   .map(target => ({ target, cache: 'auto', render: componentRenderer }));
 
 function makeOption(type: ChartType, items: Channel[]): EChartsOption {
+  if (type === 'interactive') return interactiveOption(items);
   if (type === 'components') return componentOption(items);
   const data = items.map((item, index) => ({
     name: item.name,
@@ -260,7 +333,7 @@ function makeOption(type: ChartType, items: Channel[]): EChartsOption {
 
 function currentChart(): ChartType {
   const hash = location.hash.slice(1);
-  return hash === 'pie' || hash === 'scatter' || hash === 'components' ? hash : 'bar';
+  return hash === 'pie' || hash === 'scatter' || hash === 'components' || hash === 'interactive' ? hash : 'bar';
 }
 
 async function update(patch = false) {
@@ -274,6 +347,9 @@ async function update(patch = false) {
     if (link.hash === '#' + type) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
+  $('detail').hidden = type !== 'interactive' || !html;
+  $('detail').textContent = '点击标签中的「详情」查看渠道数据';
+  $('chart').setAttribute('role', type === 'interactive' && html ? 'group' : 'img');
   button('patch').hidden = type !== 'bar';
   button('patch').disabled = true;
   button('save').disabled = true;
@@ -282,7 +358,8 @@ async function update(patch = false) {
   try {
     const items = makeChannels(type);
     const option = makeOption(type, items);
-    const rule: LabelRule | LabelRule[] = type === 'components' ? componentRules : type === 'bar' ? {
+    const rule: LabelRule | LabelRule[] = type === 'interactive' ? interactiveRules
+      : type === 'components' ? componentRules : type === 'bar' ? {
       cache: 'auto',
       render: barTile,
       states: { emphasis: barTile, select: barTile, blur: barTile }
@@ -296,6 +373,8 @@ async function update(patch = false) {
     if (job !== revision || result.mode === 'cancelled') return;
     const fallback = html && result.mode !== 'html';
     html = result.mode === 'html';
+    $('detail').hidden = type !== 'interactive' || !html;
+    if (type === 'interactive' && !html) $('note').textContent = '当前使用原生文字标签。拖动滑块可缩放横轴。';
     button('cssMode').setAttribute('aria-pressed', String(html));
     button('richMode').setAttribute('aria-pressed', String(!html));
     $('status').dataset.mode = result.mode;
@@ -326,10 +405,11 @@ button('richMode').onclick = () => { html = false; update(); };
 button('again').onclick = () => update();
 button('patch').onclick = () => { changeFirst = !changeFirst; update(true); };
 button('change').onclick = () => { batch = 1 - batch; changeFirst = false; update(); };
-button('save').onclick = () => {
+button('save').onclick = async () => {
+  await labels.whenReady();
   const link = document.createElement('a');
   link.download = 'echarts-' + currentChart() + '-' + (html ? 'html' : 'rich') + '-3x.png';
-  link.href = chart.getDataURL({ type: 'png', pixelRatio: 3, backgroundColor: '#fff' });
+  link.href = labels.getDataURL({ type: 'png', pixelRatio: 3, backgroundColor: '#fff' });
   link.click();
 };
 window.addEventListener('hashchange', () => update());

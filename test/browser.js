@@ -143,6 +143,80 @@ async function browserTest() {
     assert(sizes()==='51,51' && ec.getZr().storage.getDisplayList().some(e=>e.style.text==='B'),
       'vertical categories with per-label fallback');
 
+    const frame=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    const liveOption={animation:false,xAxis:{min:0,max:10},yAxis:{min:0,max:10},
+      dataZoom:[{type:'inside',xAxisIndex:0}],series:[{type:'scatter',itemStyle:{opacity:1},
+        data:[[4,4],[4,4],[8,8]],label:{show:true,position:'top'}}]};
+    const live = {interactive:true,layout:{gap:6,maxShift:65},cache:'auto',priority:p=>p.dataIndex,render:p=>{
+      const b=document.createElement('button');
+      b.dataset.row=p.dataIndex;
+      b.style.cssText='width:86px;height:26px;border:0;padding:0;background:rgb(211,40,50);color:white';
+      b.textContent='Open '+p.dataIndex;
+      b.onclick=()=>b.dataset.clicked='true';
+      return b;
+    }};
+    const buttons=()=>Array.from(el.querySelectorAll('[data-ehl-layer] button'));
+    const row=i=>el.querySelector('[data-ehl-layer] button[data-row="'+i+'"]');
+    const rect=i=>row(i).getBoundingClientRect();
+    const starting=api.setOption(liveOption,live,{notMerge:true,lazyUpdate:true});
+    await api.whenReady();
+    assert(buttons().length===3,'whenReady waits for live commit');
+    const start=await starting;
+    assert(start.rendered===3 && buttons().length===3,'live HTML buttons');
+    assert(rect(0).bottom+5<rect(1).top,'priority placement and gap');
+    const original=row(0);
+    const at=rect(0);
+    assert(document.elementFromPoint(at.x+10,at.y+10)===original,'native hit target');
+    original.click(); original.focus();
+    const again=await api.setOption(liveOption,live);
+    assert(again.reused===3 && row(0)===original && original.dataset.clicked==='true'
+      && document.activeElement===original,'live reuse preserves listeners and focus');
+    const exportImage=new Image();
+    exportImage.src=api.getDataURL({type:'png',pixelRatio:3,backgroundColor:'#fff'});
+    await exportImage.decode();
+    ctx.drawImage(exportImage,0,0);
+    const px=ctx.getImageData(Math.floor((at.x+5)*3),Math.floor((at.y+4)*3),1,1).data;
+    assert(exportImage.width===2070 && px[0]===211 && px[1]===40 && px[2]===50,'live export at displaced position');
+    ec.resize({width:520});await frame();
+    assert(rect(0).x<at.x-20 && rect(0).right<=520,'follow resize');
+    ec.dispatchAction({type:'dataZoom',start:0,end:60});await frame();
+    assert(buttons().length===2 && !row(2),'zoom removes stale click targets');
+    ec.dispatchAction({type:'dataZoom',start:0,end:100});await frame();
+    assert(buttons().length===3,'zoom restores targets');
+    await api.setOption(liveOption,{...live,layout:{maxShift:0}});
+    assert(!row(0) && !!row(1),'higher priority label wins');
+    await api.setOption(liveOption,[]);
+    assert(!el.querySelector('[data-ehl-layer]') && !original.isConnected,'native mode unmounts live layer');
+    ec.resize({width:690});
+    const linkRule={interactive:true,render:p=>{
+      const a=document.createElement('a');
+      a.href='#item-'+p.dataIndex;
+      a.textContent=p.name || 'Link';
+      a.onclick=e=>{e.preventDefault();a.dataset.followed='yes'};
+      return a;
+    }};
+    await api.setOption(liveOption,linkRule,{notMerge:true});
+    const link=el.querySelector('[data-ehl-layer] a');
+    link.click();
+    assert(link.hash==='#item-0' && link.dataset.followed==='yes','links keep href and native listeners');
+    const valuesSeen=[];
+    const ticks={target:'xAxis',ticks:'auto',render:p=>{valuesSeen.push(p.value);return String(p.value)+'%' }};
+    const numeric={animation:false,xAxis:{type:'value',min:0,max:100,interval:20},yAxis:{max:10},
+      dataZoom:[{type:'inside',xAxisIndex:0}],series:[{type:'scatter',data:[[30,4],[45,4],[60,8]]}]};
+    const tickResult=await api.setOption(numeric,ticks,{notMerge:true,lazyUpdate:true});
+    assert(tickResult.rendered===6 && valuesSeen.join()==='0,20,40,60,80,100','read actual numeric ticks');
+    ec.dispatchAction({type:'dataZoom',start:20,end:80});
+    await api.whenReady();await frame();
+    assert(valuesSeen.slice(6).join()==='20,40,60,80' && images().length===4
+      && ec.getOption().dataZoom[0].start===20,'numeric zoom without update loop');
+    await api.setOption(numeric,[]);
+    assert(images().length===0 && !ec.getOption().xAxis[0].axisLabel.formatter,'restore numeric axis');
+    await api.setOption(liveOption,{...live,key:()=>1},{notMerge:true});
+    assert(new Set(buttons().map(b=>b.dataset.row)).size===3,'live DOM never shared by equal bitmap keys');
+    api.dispose();
+    assert(!el.querySelector('[data-ehl-layer]') && !ec.isDisposed(),'dispose detaches DOM without disposing chart');
+    api=createHtmlLabels(ec,{pixelRatio:3});
+
     let renders=0;
     const many={animation:false,xAxis:{},yAxis:{},series:[{type:'scatter',progressive:0,
       data:Array.from({length:500},(_,i)=>[i,i%10]),label:{show:true}}]};

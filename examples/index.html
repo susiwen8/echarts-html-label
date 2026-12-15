@@ -47,6 +47,7 @@
         <a href="#pie"><svg viewBox="0 0 24 24"><path d="M10 3a9 9 0 1 0 11 11h-6a4 4 0 1 1-5-5ZM14 3v7h7a9 9 0 0 0-7-7Z"/></svg>环形图</a>
         <a href="#scatter"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><circle cx="5" cy="17" r="2.5"/><circle cx="8" cy="7" r="2"/><circle cx="13" cy="12" r="3"/><circle cx="19" cy="5" r="2.5"/><circle cx="19" cy="18" r="1.6"/></svg>散点图</a>
         <a href="#components"><svg viewBox="0 0 24 24"><path d="M3 4v16h18M5 14l5-6 4 4 7-8M6 17h13" stroke-width="2.2"/></svg>组合图</a>
+        <a href="#interactive"><svg viewBox="0 0 24 24"><path d="M5 4l6 16 2-6 7-3L5 4Zm9 10 6 6"/></svg>交互图</a>
       </nav>
       <div class="modes" role="group" aria-label="渲染方式">
         <button id="cssMode" aria-pressed="false">HTML-in-Canvas</button>
@@ -58,6 +59,7 @@
     </div>
     <!-- Match the inline position set by ECharts tooltip to keep the first cache signature stable. -->
     <div id="chart" style="position:relative" role="img" aria-label="正在加载图表"></div>
+    <div id="detail" role="status" hidden></div>
     <div class="metrics row">
       <div><span id="status" role="status">正在初始化…</span><span id="stats"></span></div>
       <span class="replay"><button id="patch" disabled>更新首项</button>

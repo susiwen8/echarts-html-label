@@ -75,7 +75,8 @@
     button.onclick = () => showFile(button.dataset.file);
   }
   chartButton.onclick = showChart;
-  document.getElementById('tileSource').onclick = () => locate('function tile(');
+  document.getElementById('tileSource').onclick = () => locate(location.hash === '#interactive' ? 'const liveCard'
+    : location.hash === '#components' ? 'const componentRenderer' : 'function tile(');
   document.getElementById('setupSource').onclick = () => locate('const rule');
   window.addEventListener('hashchange', () => {
     if (!panel.hidden && file !== 'demo.css') showChart();

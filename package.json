@@ -9,19 +9,34 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "import": {"types":"./dist/index.d.ts","default":"./dist/index.js"},
-      "require": {"types":"./dist/index.d.cts","default":"./dist/index.cjs"}
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     },
     "./browser": "./dist/echarts-html-label.global.js"
   },
   "unpkg": "dist/echarts-html-label.global.js",
-  "files": ["dist", "src"],
+  "files": [
+    "dist",
+    "src"
+  ],
   "scripts": {
     "build": "node build.mjs",
     "build:pages": "npm run build && node build-pages.mjs",
     "test": "npm run build && node --test test/*.test.mjs",
     "prepack": "npm run build"
   },
-  "peerDependencies": {"echarts": "^6.0.0"},
-  "devDependencies": {"typescript": "6.0.3", "echarts": "6.1.0"}
+  "peerDependencies": {
+    "echarts": "^6.0.0"
+  },
+  "devDependencies": {
+    "echarts": "6.1.0",
+    "esbuild": "0.28.2",
+    "typescript": "6.0.3"
+  }
 }

@@ -2,7 +2,7 @@
 
 为 Apache ECharts 6 的 Canvas 图表添加 CSS 排版的系列与组件标签。独立 TypeScript 包，提供 ESM、CommonJS、浏览器全局变量及类型声明。除宿主 ECharts 外无运行时依赖。当前为 0.1.0 预览版，未发布到 npm。
 
-[在线示例](https://susiwen8.github.io/echarts-html-label/) · [柱状图](https://susiwen8.github.io/echarts-html-label/#bar) · [环形图](https://susiwen8.github.io/echarts-html-label/#pie) · [散点图](https://susiwen8.github.io/echarts-html-label/#scatter) · [组合图](https://susiwen8.github.io/echarts-html-label/#components)
+[在线示例](https://susiwen8.github.io/echarts-html-label/) · [交互图](https://susiwen8.github.io/echarts-html-label/#interactive) · [柱状图](https://susiwen8.github.io/echarts-html-label/#bar) · [环形图](https://susiwen8.github.io/echarts-html-label/#pie) · [散点图](https://susiwen8.github.io/echarts-html-label/#scatter) · [组合图](https://susiwen8.github.io/echarts-html-label/#components)
 
 点击「查看示例源码」默认显示 TypeScript 源码 `demo.ts`，也可以查看和复制编译后的 `demo.js` 和样式 `demo.css`。切换图表时，TS 和 JS 面板会定位到相应的配置。
 
@@ -24,7 +24,7 @@ npm install echarts@6 ./echarts-html-label-0.1.0.tgz
 
 ## 直接接入
 
-HTML 标签使用辅助 Canvas 的 paint 事件生成位图。用下方的异步 setOption 提交完整配置，等待它完成后再导出。图表的 resize、事件、dispatchAction 和 getDataURL 仍通过原始 chart 实例使用。
+HTML 标签使用辅助 Canvas 的 paint 事件生成位图。用下方的异步 setOption 提交完整配置，等待它完成后再导出。图表的 resize、事件和 dispatchAction 仍通过原始 chart 实例使用。导出包含交互层的图表时使用 labels.getDataURL。
 
 ```ts
 import * as echarts from 'echarts';
@@ -114,6 +114,67 @@ console.log(changed.rendered, changed.reused, changed.issues);
 - `updateData` 从最近成功提交的原配置生成新配置，支持 `{ seriesIndex, dataIndex, data }` 或 `{ datasetIndex, dataIndex, data }`。下标从 0 起，不含表头。按列组织的对象用完整对象行，转置数据集用完整数组行。同一个数据集按不同方向或不同表头解释时，请改用完整的 `setOption`。
 - 连续提交补丁时会合并尚在绘制的行变更，同一位置以后一次为准。完整的 `setOption` 会替换待处理的补丁。增量复用的是标签位图，仍需扫描候选数据并调用 ECharts 的 `setOption`。插入、删除、排序或更改模板时请提交完整配置。
 
+## 可交互标签与自动避让
+
+在[交互图](https://susiwen8.github.io/echarts-html-label/#interactive)中，点击「详情」或用 Tab 和 Enter 查看渠道数据。也可以用鼠标拖选文字，拖动图表下方的滑块观察避让和刻度更新。示例的 TypeScript 源码在页面里可以直接查看、复制。
+
+默认规则仍然使用快照。给需要交互的规则添加 `interactive: true`，让扩展将工厂返回的真实元素挂到图表上方。DOM 按钮、链接、焦点、监听器和文本选择由浏览器处理。扩展使用透明富文本图片占位，从 ZRender 读取位置、旋转、缩放和透明度。只在需要交互或额外布局的规则上创建 DOM 图层。
+
+```ts
+import type { LabelRule } from 'echarts-html-label';
+
+// 使用上文创建的 chart 和 labels
+const city: LabelRule = {
+  interactive: true,
+  cache: 'auto',
+  layout: { gap: 5, padding: 6, maxShift: 90 },
+  priority: p => (p.value as number[])[1],
+  anchor(p) {
+    const [x, y] = chart.convertToPixel({ seriesIndex: p.seriesIndex }, p.value as number[]);
+    return [x, y];
+  },
+  render(p) {
+    const button = document.createElement('button');
+    button.textContent = p.name;
+    button.onclick = () => console.log(p.name, p.value);
+    return button;
+  }
+};
+const ticks: LabelRule = {
+  target: 'xAxis', ticks: 'auto', key: p => String(p.value),
+  render: p => String(p.value) + ' km'
+};
+await labels.setOption({
+  animation: false,
+  xAxis: { type: 'value', min: 0, max: 100 },
+  yAxis: { type: 'value', min: 0, max: 100 },
+  dataZoom: [{ type: 'slider', xAxisIndex: 0 }],
+  series: [{
+    type: 'scatter',
+    label: { show: true, position: 'top', formatter: '{b}' },
+    data: [{ name: '杭州', value: [50, 60] }, { name: '上海', value: [52, 62] }]
+  }]
+}, [city, ticks], { notMerge: true });
+
+await labels.whenReady();
+const image = labels.getDataURL({ type: 'png', pixelRatio: 3, backgroundColor: '#fff' });
+```
+
+### 排版和生命周期
+
+- `layout: true` 默认使用 4px 间距、4px 画布内边距和 80px 最大位移。按优先级从高到低尝试附近位置，无可用位置时隐藏，缩放、更新或调整图表尺寸后重新计算。可只开启布局，此时 DOM 层会忽略点击和键盘输入。
+- `anchor` 返回相对于图表左上角的 CSS 像素坐标。开启布局时会为指定点留出空间，并在移动卡片后自动绘制引导线。可用 `chart.convertToPixel` 获取点的位置。该函数在渲染时执行，请避免读写 DOM。
+- 避让在同一个控制器管理的 DOM 标签之间执行。未开启布局的交互标签保持原位。普通位图、原生文字、坐标轴线、图形轮廓和引导线不参与碰撞计算。旋转标签使用轴对齐包围盒。
+- 交互节点按目标、组件、行和状态独立保留。使用稳定的渲染函数和 `cache: 'auto'` 可保留未变化节点的焦点。即使手动键相同也不会让两个数据项共享一个 DOM 节点。更新外部状态时请调整 `version` 或缓存键。可见性变化会挂载或移除节点，切回空规则或调用 `dispose()` 会清理图层和监听器。
+- 请使用有实际尺寸的 div 容器和 Canvas 渲染器，避免在含交互控件的容器上设置 `role="img"`。DOM 层位于画布上方，交互卡片接管自身区域的指针事件。开启交互的图例若还需要切换系列，请在控件中主动调用 `dispatchAction`。DOM 层按画布裁切，不复现每个图元的独立遮罩和层叠次序。
+- 标签尺寸和导出位图在提交时确定。若交互改变内容、尺寸或状态，需用更新后的数据重新提交，保证导出一致。普通 `chart.getDataURL()` 只包含画布。使用 `labels.getDataURL()` 可把最近提交的标签快照和当前引导线合成到导出图，悬停、焦点环等临时外观不会写进快照。
+
+### 数值轴刻度
+
+为 value 类型的 xAxis 或 yAxis 设置 `ticks: 'auto'`，扩展会先提交原生刻度，再读取 ECharts 已计算的数值，异步绘制并静默合并轴标签。缩放或 resize 导致刻度集合变化时自动更新，不重置滑块位置。回调的 value 是数字，dataIndex 是本轮刻度下标。若内容只依赖刻度值，建议用该值作为 key。
+
+该模式依赖 ECharts 6 的轴模型和 scale 接口，已在 6.1.0 验证。接口缺失时保留原生刻度。暂不处理 time 和 log 类型。数值轴在第二批使用剩余的标签、位图和字节预算，失败回退以批次为单位。开启数值刻度或 DOM 层时，首次提交需要同步获取几何信息，会关闭该次 lazyUpdate。程序触发缩放后可用 `await labels.whenReady()` 等待标签更新，动画结束仍由 ECharts 的 finished 事件判断。
+
 ## 组件标签
 
 [组合图在线示例](https://susiwen8.github.io/echarts-html-label/#components) 同时使用类目轴、图例、标题、副标题、标注点和目标线。点击图例切换曲线，点击「查看示例源码」可直接查看 TypeScript 配置。只需要正式版 ECharts 6 和本扩展。按需引入 ECharts 时，仍需注册用到的图表、组件和 CanvasRenderer。
@@ -159,7 +220,7 @@ await labels.setOption({
 
 组件和系列共享绘制批次、缓存、预算、优先级及错误处理。缓存按目标和下标隔离。组件只生成 normal 状态，图例的选中行为由 ECharts 处理，位图内的颜色不会自动随选中状态改变。组件规则省略时沿用原生显示。使用完整选项和空规则数组可恢复原始文字。
 
-本扩展在 ECharts 布局前生成位图，不能预知自动刻度、dataset 推导出的类目或 ECharts 计算出的最大值、平均值等统计结果。标注回调的 value 按 value、yAxis、xAxis、coord 顺序取首个非空值。依赖计算结果时请自行传入明确数值或返回 null 交由 ECharts 绘制。
+常规标签在 ECharts 布局前生成位图，不能预知 dataset 推导出的类目或 ECharts 计算出的最大值、平均值等统计结果。标注回调的 value 按 value、yAxis、xAxis、coord 顺序取首个非空值。依赖计算结果时请自行传入明确数值或返回 null 交由 ECharts 绘制。
 
 ## API
 
@@ -167,8 +228,10 @@ await labels.setOption({
 - `createHtmlLabels(chart, options?)` 每个图表创建一个控制器，复用它来更新数据。
 - `await labels.setOption(option, ruleOrRules?, setOptionOptions?)` 接受一条规则、规则数组或空数组。第三个参数传给原始 setOption。空数组走原生渲染。每个目标与下标的组合只允许一条规则。同一系列可同时设置系列标签、标注点和标注线。
 - `await labels.updateData(patches, setOptionOptions?)` 批量替换已有数据行，返回与 `setOption` 一致的结果。
+- `await labels.whenReady()` 等待正在提交的更新和当前数值刻度绘制。
+- `labels.getDataURL({ type: 'png', pixelRatio: 3 })` 导出画布、快照和可见的 DOM 标签，支持 png 和 jpeg。
 - `labels.clearCache()` 清空位图缓存并取消待提交更新。
-- `labels.getCacheStats()` 返回缓存条目数 entries 及 RGBA 估算字节数 bytes。
+- `labels.getCacheStats()` 返回位图 LRU 条目数 entries 及 RGBA 估算字节数 bytes。活跃 DOM 节点独立管理，不计入 LRU。
 - `labels.dispose()` 取消更新、清理缓存，不销毁 chart。销毁后不可复用。
 
 ### 规则
@@ -176,7 +239,11 @@ await labels.setOption({
 | 字段 | 含义 |
 | --- | --- |
 | target | 目标类型，默认 series |
-| componentIndex | 类目轴、图例、主副标题对应的组件下标，默认 0 |
+| interactive | 开启真实 DOM 交互，默认关闭 |
+| layout | 开启自动避让，可传 true 或带 gap、padding、maxShift 的对象 |
+| anchor | 可选函数，返回图表内的点坐标，用于保留空间和引导线 |
+| ticks | 数值轴设置 auto 后跟踪实际刻度 |
+| componentIndex | 坐标轴、图例、主副标题对应的组件下标，默认 0 |
 | seriesIndex | 系列、标注点和标注线对应的 series 数组下标，默认 0。支持单对象 series |
 | render(params) | 同步返回新建且未挂载的 HTMLElement、纯文本字符串，或 null 保留原标签 |
 | width / height | 正整数 CSS 像素。省略时批量测量包裹元素的尺寸。固定尺寸时超出部分裁切 |
@@ -215,15 +282,15 @@ await labels.setOption({
 ## 已验证范围和限制
 
 - Chrome 158/159、ECharts 6.1.0 的柱状图、饼图和散点图，含显式 series.data。SVG、无 DOM 环境及不支持 API 的浏览器保留原生配置。请为需要回退的系列显式设置 label.show 和 formatter。
-- 只处理提供了规则的目标。系列数据支持标量、数组和带 value 的对象。显式隐藏的标签、null 数据和 '-' 保持不变。不自动展开 transform 结果、typed array、树形子节点及自动刻度。显式关闭的图例和超出明确数值坐标轴范围的普通散点、折线点会跳过。交互缩放后如需重新筛选，请更新 visible 并重新提交。
-- 以 ECharts 的富文本图片片段承载位图，保留 ECharts 的布局和事件机制。展示的是一次性快照，不支持卡片内部按钮、文字选择、CSS 动画或自动响应 CSS 变化。启用标签时预留 htmlTile 富文本样式名。
+- 只处理提供了规则的目标。系列数据支持标量、数组和带 value 的对象。显式隐藏的标签、null 数据和 '-' 保持不变。不自动展开 transform 结果、typed array、树形子节点。显式关闭的图例和超出明确数值坐标轴范围的普通散点、折线点会跳过。交互缩放后如需重新筛选，请更新 visible 并重新提交。
+- 以 ECharts 的富文本图片片段承载位图，保留 ECharts 的布局和事件机制。默认快照不响应卡片内部事件，交互场景可使用 interactive。启用标签时预留 htmlTile 富文本样式名。
 - 辅助 Canvas 临时挂载到当前文档 body。使用全局类名或内联样式，避免依赖图表容器祖先选择器。外部资源受浏览器绘制和跨域策略限制。需要外阴影时给卡片内部留白。
 - 自动尺寸适合自然布局和明确设置宽度的子元素。绝对定位元素无法撑开父容器，需指定宽高。位图宽高任一边超过 8192 像素将回退。大量高频标签宜用 filter 筛选重点项。
 - 像素缓存估算不包含浏览器内部开销或仍被图表引用的位图。请按需降低 pixelRatio，避免频繁栅格化大量不同的卡片。
 
 ## 本地开发
 
-源码包包含预编译 dist。推荐 Node.js 20 或更高版本。开发依赖固定为 TypeScript 6.0.3 和 ECharts 6.1.0。
+源码包包含预编译 dist。推荐 Node.js 20 或更高版本。开发依赖固定为 TypeScript 6.0.3、ECharts 6.1.0 和 esbuild 0.28.2。
 
 ```sh
 npm install
@@ -236,6 +303,6 @@ npm pack
 - 运行 `npm run build:pages` 后可打开 `_site/index.html` 预览发布版本。推送到 main 时，GitHub Actions 会运行测试，并把示例、扩展和 ECharts 一起部署到 GitHub Pages。
 - 打开 test/browser.html 运行真实浏览器检查。支持的浏览器会验证标签尺寸、PNG 像素、切换、竞争更新、饼图、散点图、SVG 和资源释放。不支持时仅检查原生回退。
 - GitHub Actions 在 Chrome、Chromium、Firefox、WebKit 运行浏览器用例。Chrome 必须通过原生绘制和强制回退，其余引擎按能力检查。发布 Pages 前必须通过全部检查。可用 `npm install --no-save --package-lock=false playwright@1.62.0` 和 `node test/run-browser.cjs chrome` 在安装了 Chrome 的本机复测。
-- src/index.ts 为单入口实现，build.mjs 使用 TypeScript 输出 ESM、CommonJS、全局脚本和声明文件。
+- src/index.ts 是公开入口，layout.ts 负责避让，overlay.ts 管理交互图层和导出，ticks.ts 隔离轴模型适配。TypeScript 输出 ESM 和声明，esbuild 打包 CommonJS 与全局脚本。
 
 MIT · 独立扩展，与 Apache 软件基金会无官方隶属关系。
