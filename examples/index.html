@@ -56,7 +56,8 @@
     <div class="caption row">
       <h2 id="title"></h2><span id="unit"></span>
     </div>
-    <div id="chart" role="img" aria-label="正在加载图表"></div>
+    <!-- Match the inline position set by ECharts tooltip to keep the first cache signature stable. -->
+    <div id="chart" style="position:relative" role="img" aria-label="正在加载图表"></div>
     <div class="metrics row">
       <div><span id="status" role="status">正在初始化…</span><span id="stats"></span></div>
       <span class="replay"><button id="patch" disabled>更新首项</button>
