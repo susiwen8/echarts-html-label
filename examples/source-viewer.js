@@ -37,7 +37,7 @@
 
   function showChart() {
     const current = document.querySelector('#examples [aria-current]');
-    chartButton.textContent = current.textContent.trim() + '配置';
+    chartButton.textContent = current ? current.textContent.trim() + '配置' : '性能测试配置';
     locate('// ' + chartButton.textContent);
   }
 
@@ -75,7 +75,7 @@
     button.onclick = () => showFile(button.dataset.file);
   }
   chartButton.onclick = showChart;
-  document.getElementById('tileSource').onclick = () => locate(location.hash === '#interactive' ? 'const liveCard'
+  document.getElementById('tileSource').onclick = () => locate(file.startsWith('benchmark.') ? 'const templates' : location.hash === '#interactive' ? 'const liveCard'
     : location.hash === '#components' ? 'const componentRenderer' : 'function tile(');
   document.getElementById('setupSource').onclick = () => locate('const rule');
   window.addEventListener('hashchange', () => {

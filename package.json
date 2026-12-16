@@ -18,7 +18,27 @@
         "default": "./dist/index.cjs"
       }
     },
-    "./browser": "./dist/echarts-html-label.global.js"
+    "./browser": "./dist/echarts-html-label.global.js",
+    "./templates": {
+      "import": {
+        "types": "./dist/templates.d.ts",
+        "default": "./dist/templates.js"
+      },
+      "require": {
+        "types": "./dist/templates.d.cts",
+        "default": "./dist/templates.cjs"
+      }
+    },
+    "./viewport": {
+      "import": {
+        "types": "./dist/viewport.d.ts",
+        "default": "./dist/viewport.js"
+      },
+      "require": {
+        "types": "./dist/viewport.d.cts",
+        "default": "./dist/viewport.cjs"
+      }
+    }
   },
   "unpkg": "dist/echarts-html-label.global.js",
   "files": [

@@ -58,6 +58,18 @@ async function checkDemo(browser) {
     await page.locator('#richMode').click();
     await page.waitForSelector('[data-ehl-layer]',{state:'detached'});
     console.log('PASS pointer, keyboard, text selection and live demo teardown');
+    await page.locator('a[href="benchmark.html"]').click();
+    await page.waitForSelector('[data-ehl-viewport]');
+    assert.equal(await page.locator('#gallery button').count(),10);
+    await page.locator('#gallery button').filter({hasText:'sparkline'}).click();
+    await page.locator('#repeat').click();
+    await page.waitForFunction(()=>Number(document.querySelectorAll('#readings b')[3]?.textContent)>0);
+    await page.locator('#toggleSource').click();
+    assert.equal(await page.locator('[data-file][aria-pressed=true]').getAttribute('data-file'), 'benchmark.ts');
+    assert.match(await page.locator('#sourceCode .current').textContent(), /性能测试配置/);
+    await page.setViewportSize({width:390,height:840});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    console.log('PASS benchmark template selection, cache, inline TypeScript and mobile width');
   } finally {
     await page.close();
   }

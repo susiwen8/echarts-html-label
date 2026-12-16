@@ -169,7 +169,7 @@ const liveCard: LabelRenderer = ({ name, value, dataIndex }) => {
 
 const interactiveRules: LabelRule[] = [
   {
-    interactive: true, render: liveCard, cache: 'auto',
+    interactive: true, observeSize: true, render: liveCard, cache: 'auto',
     priority: p => (p.value as number[])[2],
     anchor: p => {
       const [x, y] = chart.convertToPixel({ seriesIndex: p.seriesIndex }, (p.value as number[]).slice(0, 2));

@@ -114,6 +114,64 @@ console.log(changed.rendered, changed.reused, changed.issues);
 - `updateData` 从最近成功提交的原配置生成新配置，支持 `{ seriesIndex, dataIndex, data }` 或 `{ datasetIndex, dataIndex, data }`。下标从 0 起，不含表头。按列组织的对象用完整对象行，转置数据集用完整数组行。同一个数据集按不同方向或不同表头解释时，请改用完整的 `setOption`。
 - 连续提交补丁时会合并尚在绘制的行变更，同一位置以后一次为准。完整的 `setOption` 会替换待处理的补丁。增量复用的是标签位图，仍需扫描候选数据并调用 ECharts 的 `setOption`。插入、删除、排序或更改模板时请提交完整配置。
 
+## 内置标签模板
+
+[模板与性能](https://susiwen8.github.io/echarts-html-label/benchmark.html) 提供十种模板预览和可直接复制的 TypeScript 示例。模板和大规模散点图控制器都能单独导入。使用浏览器脚本时分别加载 `dist/templates.global.js` 和 `dist/viewport.global.js`，全局变量为 `EChartsLabelTemplates` 和 `EChartsViewportLabels`。
+
+```ts
+import { trend, kpi } from 'echarts-html-label/templates';
+
+await labels.setOption(option, {
+  render: p => trend(Number(p.value)),
+  states: { emphasis: p => kpi(p.name, String(p.value)) }
+});
+```
+
+每次调用创建一个新的 DOM 元素。所有工厂均可在最后的样式对象里传入 `color`、`background` 和 `document`，跨 iframe 时使用图表所属文档。输入文本不会作为 HTML 解析。
+
+| 工厂 | 用法 |
+| --- | --- |
+| badge | `badge('已完成')` |
+| trend | `trend(-2.5)` 展示下降 2.5%，可传 `{ unit: 'pt' }` |
+| progress | `progress(85)` 范围限制在 0 到 100 |
+| avatar | `avatar('林晓')` 默认取首字，可传 `{ src }` 使用图片。跨域资源需支持匿名 CORS |
+| sparkline | `sparkline([12, 17, 15, 23])` 绘制 SVG 趋势线 |
+| ranking | `ranking(2, '搜索')` 突出前三名 |
+| table | `table([['访问', 280], ['转化', 32]])` |
+| kpi | `kpi('订单', 136, { delta: 8 })` |
+| markdown | 仅支持双星号粗体、单星号斜体、行内代码和换行。链接与 HTML 保留为文字 |
+| math | `math('x_{12} + y^2')` 用 MathML 显示上下标。仅支持简单公式，不解析完整 LaTeX |
+
+## 大规模散点图
+
+```ts
+import { createViewportLabels } from 'echarts-html-label/viewport';
+import { badge, trend } from 'echarts-html-label/templates';
+
+chart.setOption({
+  animation: false, xAxis: { type: 'value' }, yAxis: { type: 'value' },
+  dataZoom: [{ type: 'slider', xAxisIndex: 0 }],
+  series: [{ type: 'scatter', data: points, large: true, largeThreshold: 2000 }]
+});
+const view = createViewportLabels(chart, {
+  seriesIndex: 0, width: 92, height: 24, maxLabels: 60,
+  priority: p => Math.abs(p.y),
+  render: p => trend(p.y),
+  compact: p => badge(Math.round(p.y))
+});
+const stats = await view.whenReady();
+const png = view.getDataURL({ pixelRatio: 2 });
+// 在销毁图表前调用 view.dispose()
+```
+
+- 单个控制器跟踪一个 Canvas 散点系列，要求普通 div 容器和笛卡尔双 value 轴。支持 dataZoom、反向轴、图例隐藏和 resize。读取 ECharts 6 的系列模型及坐标系，环境不支持时保留原图。关闭该系列原生标签可避免两层文字重叠。
+- 每次视口或数据变化扫描 ECharts 处理后的数据，跳过视口外的点。按屏幕网格选出候选项，按优先级和间距二次避让。默认优先选择靠近格子中心的点。只为胜出且未命中缓存的项创建模板。复杂度仍包括数据扫描。标签层独立绘制，不写回系列配置。
+- 固定尺寸 `width`、`height` 采用 CSS 像素，超出部分裁切。间距 `gap` 默认 6，显示上限 `maxLabels` 默认 120，同时受图集容量约束。可见点数超过有效上限且提供了 `compact` 时改用简化模板。两档缓存隔离。
+- 复用测量容器和分配过的图集单元。图集默认最多 512 项、16 MiB，分别通过 `maxCacheEntries` 和 `maxBytes` 控制。覆盖画布和临时画布另计。默认键含原始行号 `dataIndex` 和 x、y 值，可用 `key` 共享相同图像。外部样式或数据依赖改变时调用 `view.clearCache()` 后再 `await view.refresh()`。
+- `whenReady()` 等待当前标签任务，返回统计。重复调用 `refresh()` 强制重新筛选，保留缓存。缩放会取消过期任务。`getStats()` 提供最近的可见数、入选数、新绘制数、复用数、失败数、标签层耗时及图集和覆盖层 RGBA 字节估算。
+- 该层只提供静态位图，按最终坐标定位，不跟踪单个散点的过渡动画、交互状态或自定义偏移。导出用 `view.getDataURL()`，只合成当前控制器及底图。需要跟随每个图元或挂载交互控件时使用常规 `createHtmlLabels`。
+- 基准页使用固定随机种子测试 100、500、1000、5000 和 10000 个点。热缓存命中率来自同一视口的重复绘制。缩放帧率包含 ECharts 更新和标签等待，每组执行 24 步。请同时比较入选标签数、浏览器窗口、设备和 `large` 开关。数据点数与标签数分别展示。
+
 ## 可交互标签与自动避让
 
 在[交互图](https://susiwen8.github.io/echarts-html-label/#interactive)中，点击「详情」或用 Tab 和 Enter 查看渠道数据。也可以用鼠标拖选文字，拖动图表下方的滑块观察避让和刻度更新。示例的 TypeScript 源码在页面里可以直接查看、复制。
@@ -167,7 +225,7 @@ const image = labels.getDataURL({ type: 'png', pixelRatio: 3, backgroundColor: '
 - 避让在同一个控制器管理的 DOM 标签之间执行。未开启布局的交互标签保持原位。普通位图、原生文字、坐标轴线、图形轮廓和引导线不参与碰撞计算。旋转标签使用轴对齐包围盒。
 - 交互节点按目标、组件、行和状态独立保留。使用稳定的渲染函数和 `cache: 'auto'` 可保留未变化节点的焦点。即使手动键相同也不会让两个数据项共享一个 DOM 节点。更新外部状态时请调整 `version` 或缓存键。可见性变化会挂载或移除节点，切回空规则或调用 `dispose()` 会清理图层和监听器。
 - 请使用有实际尺寸的 div 容器和 Canvas 渲染器，避免在含交互控件的容器上设置 `role="img"`。DOM 层位于画布上方，交互卡片接管自身区域的指针事件。开启交互的图例若还需要切换系列，请在控件中主动调用 `dispatchAction`。DOM 层按画布裁切，不复现每个图元的独立遮罩和层叠次序。
-- 标签尺寸和导出位图在提交时确定。若交互改变内容、尺寸或状态，需用更新后的数据重新提交，保证导出一致。普通 `chart.getDataURL()` 只包含画布。使用 `labels.getDataURL()` 可把最近提交的标签快照和当前引导线合成到导出图，悬停、焦点环等临时外观不会写进快照。
+- 交互或避让规则可设置 `observeSize: true`，使用 ResizeObserver 在原位置底部居中重排，固定宽高仍然生效。自动重排只影响实时图层，导出位图在提交时确定。若交互改变内容、尺寸或状态，需用更新后的数据重新提交，保证导出一致。普通 `chart.getDataURL()` 只包含画布。使用 `labels.getDataURL()` 可把最近提交的标签快照和当前引导线合成到导出图，悬停、焦点环等临时外观不会写进快照。
 
 ### 数值轴刻度
 
@@ -240,6 +298,7 @@ await labels.setOption({
 | --- | --- |
 | target | 目标类型，默认 series |
 | interactive | 开启真实 DOM 交互，默认关闭 |
+| observeSize | 交互或避让图层跟踪内容尺寸变化，默认关闭 |
 | layout | 开启自动避让，可传 true 或带 gap、padding、maxShift 的对象 |
 | anchor | 可选函数，返回图表内的点坐标，用于保留空间和引导线 |
 | ticks | 数值轴设置 auto 后跟踪实际刻度 |

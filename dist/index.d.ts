@@ -51,6 +51,8 @@ export interface LabelRule {
     ticks?: 'auto';
     /** Keep an individual live subtree for pointer, keyboard and selection events. */
     interactive?: boolean;
+    /** Follow intrinsic size changes in the live overlay. */
+    observeSize?: boolean;
     /** Opt into bounded, priority-based placement in chart coordinates. */
     layout?: boolean | LayoutOptions;
     /** Optional point in chart CSS pixels to reserve and connect to displaced cards. */

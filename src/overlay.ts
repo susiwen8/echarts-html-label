@@ -46,6 +46,8 @@ interface Surface {
 
 export function createOverlay(chart: Chart) {
   let surface: Surface | undefined;
+  let observer: ResizeObserver | undefined;
+  const measured = new WeakMap<HTMLElement,{width:number;height:number}>();
   let root: HTMLElement | undefined;
   let items = new Map<HTMLCanvasElement,Item>();
   let keyed = new Map<string,Item>();
@@ -62,8 +64,11 @@ export function createOverlay(chart: Chart) {
       const item = s.image && items.get(s.image);
       if (!item || (s.opacity ?? 1)<=0) continue;
       const [a,b,c,d,e,f] = el.transform ?? [1,0,0,1,0,0];
-      const tx = e+a*s.x+c*s.y, ty = f+b*s.x+d*s.y;
-      const w = s.width, h = s.height;
+      const size = measured.get(item.box) ?? item.tile;
+      const w = s.width*size.width/item.tile.width, h = s.height*size.height/item.tile.height;
+      // Keep the original bottom centre attached to the chart as content expands.
+      const x = s.x+(s.width-w)/2, y = s.y+s.height-h;
+      const tx = e+a*x+c*y, ty = f+b*x+d*y;
       let anchor: readonly [number,number] | undefined;
       if (item.rule.layout && item.rule.anchor) {
         try {
@@ -77,7 +82,7 @@ export function createOverlay(chart: Chart) {
       candidates.push({item,anchor,layout:item.rule.layout,priority:item.priority,opacity:s.opacity ?? 1,
         x:tx+Math.min(0,a*w)+Math.min(0,c*h),y:ty+Math.min(0,b*w)+Math.min(0,d*h),
         width:Math.abs(a*w)+Math.abs(c*h),height:Math.abs(b*w)+Math.abs(d*h),
-        matrix:[a*w/item.tile.width,b*w/item.tile.width,c*h/item.tile.height,d*h/item.tile.height,tx,ty]});
+        matrix:[a*w/size.width,b*w/size.width,c*h/size.height,d*h/size.height,tx,ty]});
     }
     const positions = place(candidates,width,height);
     const visible = new Set<Item>();
@@ -126,6 +131,8 @@ export function createOverlay(chart: Chart) {
   }
   function dispose() {
     if (surface && !chart.isDisposed?.()) surface.off('rendered',sync);
+    observer?.disconnect();
+    observer = undefined;
     root?.remove();
     root = surface = undefined;
     guides = undefined;
@@ -153,12 +160,34 @@ export function createOverlay(chart: Chart) {
       viewport.append(root);
       surface.on('rendered',sync);
     }
+    observer?.disconnect();
+    const Resize = root.ownerDocument.defaultView?.ResizeObserver;
+    if (Resize && !observer && next.some(t=>t.rule.observeSize)) {
+      observer = new Resize(entries=>{
+        let changed = false;
+        for (const {target,contentRect} of entries) {
+          const box = target as HTMLElement;
+          if (box.parentNode!==root || !contentRect.width || !contentRect.height) continue;
+          const old = measured.get(box);
+          const width = Math.ceil(contentRect.width), height = Math.ceil(contentRect.height);
+          if (old?.width===width && old.height===height) continue;
+          measured.set(box,{width,height});
+          changed = true;
+        }
+        if (changed) sync();
+      });
+    }
     const previous = items;
     items = new Map();
     keyed = new Map();
     for (const item of next) {
       items.set(item.anchor,item);
       if (item.key) keyed.set(item.key,item);
+      const dynamic = item.rule.observeSize && observer;
+      item.box.style.width = dynamic && !item.rule.width ? 'max-content' : item.tile.width+'px';
+      item.box.style.height = dynamic && !item.rule.height ? 'max-content' : item.tile.height+'px';
+      if (dynamic) dynamic.observe(item.box);
+      else measured.delete(item.box);
       item.box.style.pointerEvents = item.rule.interactive ? 'auto' : 'none';
       item.box.style.userSelect = item.rule.interactive ? 'text' : 'none';
       item.box.toggleAttribute('inert',!item.rule.interactive);

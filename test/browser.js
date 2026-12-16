@@ -29,6 +29,9 @@ async function browserTest() {
         xAxis:{type:'category'},yAxis:{},series:{type:'bar',label:{show:true}}};
       await api.setOption(o,{render:()=>{invoked=true;return 'no'}},{notMerge:true});
       assert(!invoked && ec.getModel().getSeries()[0].getData().count()===1,'original dataset without HTML');
+      const fallback=EChartsViewportLabels.createViewportLabels(ec,{width:64,height:24,render(){invoked=true}});
+      assert((await fallback.whenReady()).mode==='native' && !invoked,'viewport fallback');
+      fallback.dispose();
       return log;
     }
     assert(result.rendered===2 && images().length===2,'bar label count');
@@ -188,7 +191,7 @@ async function browserTest() {
     await api.setOption(liveOption,[]);
     assert(!el.querySelector('[data-ehl-layer]') && !original.isConnected,'native mode unmounts live layer');
     ec.resize({width:690});
-    const linkRule={interactive:true,render:p=>{
+    const linkRule={interactive:true,observeSize:true,render:p=>{
       const a=document.createElement('a');
       a.href='#item-'+p.dataIndex;
       a.textContent=p.name || 'Link';
@@ -199,6 +202,11 @@ async function browserTest() {
     const link=el.querySelector('[data-ehl-layer] a');
     link.click();
     assert(link.hash==='#item-0' && link.dataset.followed==='yes','links keep href and native listeners');
+    link.focus();
+    const oldWidth=link.parentNode.offsetWidth;
+    link.textContent='Longer content after loading';
+    await frame();await frame();
+    assert(link.parentNode.offsetWidth>oldWidth && document.activeElement===link,'resize without losing focus');
     const valuesSeen=[];
     const ticks={target:'xAxis',ticks:'auto',render:p=>{valuesSeen.push(p.value);return String(p.value)+'%' }};
     const numeric={animation:false,xAxis:{type:'value',min:0,max:100,interval:20},yAxis:{max:10},
@@ -226,7 +234,60 @@ async function browserTest() {
     const delta=await api.updateData([{seriesIndex:0,dataIndex:45,data:[45,9]}]);
     assert(delta.reused===499 && delta.rendered===1 && renders===501,'500 labels / 1 new bitmap');
     assert(!document.querySelector('canvas[data-echarts-html-label]'),'no leaked asset or paint canvas');
-    api.dispose();ec.dispose();init('svg');
+    const T=EChartsLabelTemplates;
+    const cards=[T.badge('Hi'),T.trend(-3),T.progress(120),T.avatar('Lee'),T.sparkline([1,4,3]),
+      T.ranking(1,'Win'),T.table([['A',5]]),T.kpi('New',6,{delta:3}),
+      T.markdown('**OK** <img src=x>'),T.math('x^{12}')];
+    assert(cards[2].textContent==='100%' && cards[8].querySelector('strong') && !cards[8].querySelector('img')
+      && cards[9].querySelector('msup'),'safe template text, clamping and math');
+    const templates=await api.setOption({animation:false,xAxis:{},yAxis:{},
+      series:{type:'scatter',data:cards.map((_,i)=>[i,i])}},{render:p=>cards[p.dataIndex]},{notMerge:true});
+    assert(templates.rendered===10,'ten template snapshots');
+    api.dispose();
+    const points=Array.from({length:10000},(_,i)=>[i,i%97]);
+    ec.setOption({animation:false,xAxis:{min:0,max:10000},yAxis:{min:0,max:100},
+      dataZoom:[{type:'inside',xAxisIndex:0}],series:{type:'scatter',progressive:0,data:points}},true);
+    const seen=[];
+    const view=EChartsViewportLabels.createViewportLabels(ec,{width:60,height:22,maxLabels:12,
+      maxCacheEntries:13,pixelRatio:2,priority:p=>p.dataIndex===8504?1:0,render:p=>T.badge(p.dataIndex),
+      compact:p=>{seen.push(p.dataIndex);return T.badge(p.dataIndex,{background:'#ff1100'})}});
+    const cold=await view.whenReady();
+    assert(cold.visible===10000 && cold.selected===12 && cold.rendered===12 && cold.compact
+      && seen.length===12 && cold.atlasBytes<=13*120*44*4,'10000 points, bounded atlas and templates');
+    const hot=await view.refresh();
+    assert(hot.reused===12 && hot.rendered===0,'viewport warm cache');
+    ec.dispatchAction({type:'dataZoom',start:0,end:25});
+    ec.dispatchAction({type:'dataZoom',start:80,end:100});
+    const zoomed=await view.whenReady();
+    assert(zoomed.visible===2000 && !zoomed.failed && seen.at(-1)>=8000 && zoomed.entries===13,'latest viewport, raw indices and eviction');
+    const layer=el.querySelector('[data-ehl-viewport]');
+    const pixels=layer.getContext('2d').getImageData(0,0,layer.width,layer.height).data;
+    const red=pixels.findIndex((v,i)=>i%4===0 && v===255 && pixels[i+1]===17 && pixels[i+3]===255);
+    assert(red>=0,'visible atlas pixel');
+    const picture=new Image();picture.src=view.getDataURL({pixelRatio:2});await picture.decode();
+    out.width=picture.width;out.height=picture.height;ctx.drawImage(picture,0,0);
+    const pos=Math.floor(red/4);
+    assert(picture.width===layer.width && ctx.getImageData(pos%layer.width,Math.floor(pos/layer.width),1,1).data.slice(0,3).join()==='255,17,0','viewport export');
+    ec.dispatchAction({type:'dataZoom',startValue:8500,endValue:8508});
+    const detail=await view.whenReady();
+    assert(!detail.compact && detail.visible===9 && detail.rendered>0,'detail level after zoom');
+    const changed=points.slice();
+    changed[8504]=[8504,65.001];
+    ec.setOption({series:[{data:changed}]});
+    const editedView=await view.whenReady();
+    assert(editedView.visible===9 && editedView.rendered===1 && editedView.reused>0,'viewport incremental edit '+JSON.stringify(editedView));
+    view.clearCache();
+    assert(view.getStats().atlasBytes===0,'release atlas');
+    const work=view.refresh();view.dispose();await work.catch(()=>{});
+    assert(!el.querySelector('[data-ehl-viewport]') && !document.querySelector('canvas[data-echarts-html-label]'),'viewport cleanup');
+    const bad=EChartsViewportLabels.createViewportLabels(ec,{width:40,height:20,priority(){throw Error('bad score')},render:()=>''});
+    assert((await bad.whenReady()).error?.message==='bad score','viewport failure settles');
+    bad.dispose();
+    const duplicate=EChartsViewportLabels.createViewportLabels(ec,{width:30,height:15,key:()=>1,render:()=>'A'});
+    const sharedTiles=await duplicate.whenReady();
+    assert(sharedTiles.rendered===1 && sharedTiles.reused>0,'viewport duplicate keys share one atlas cell');
+    duplicate.dispose();
+    ec.dispose();init('svg');
     assert((await api.setOption(option,rule)).reason==='unsupported' && !!el.querySelector('svg'),'SVG fallback');
     assert(!document.querySelector('canvas[data-echarts-html-label]'),'temporary canvas cleanup');
     return log;

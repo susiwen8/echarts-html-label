@@ -10,12 +10,20 @@ buildSync({...bundle,format:'cjs',outfile:'dist/index.cjs'});
 buildSync({...bundle,format:'iife',globalName:'EChartsHtmlLabel',outfile:'dist/echarts-html-label.global.js'});
 copyFileSync('dist/index.d.ts','dist/index.d.cts');
 
+for (const name of ['templates','viewport']) {
+  const inputs = {...bundle,entryPoints:['src/'+name+'.ts']};
+  buildSync({...inputs,format:'cjs',outfile:'dist/'+name+'.cjs'});
+  const globalName = name === 'templates' ? 'EChartsLabelTemplates' : 'EChartsViewportLabels';
+  buildSync({...inputs,format:'iife',globalName,outfile:'dist/'+name+'.global.js'});
+  copyFileSync('dist/'+name+'.d.ts','dist/'+name+'.d.cts');
+}
+
 // Compile the example against the freshly built public declarations.
 execFileSync(process.execPath, [require.resolve('typescript/bin/tsc'), '-p', 'examples/tsconfig.json'], {stdio:'inherit'});
 
 // Bundle the actual example files as text so the viewer also works over file://.
 const files = {};
-for (const name of ['demo.ts', 'demo.js', 'demo.css']) {
+for (const name of ['demo.ts', 'demo.js', 'demo.css', 'benchmark.ts', 'benchmark.js']) {
   files[name] = readFileSync('examples/' + name, 'utf8');
 }
 writeFileSync('examples/source-files.js', 'const exampleSources = ' + JSON.stringify(files) + ';\n');

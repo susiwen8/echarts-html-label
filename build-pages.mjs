@@ -20,6 +20,14 @@ for (const [src, dest] of Object.entries(assets)) {
 }
 writeFileSync('_site/index.html', html);
 copyFileSync('examples/demo.ts', '_site/demo.ts');
+let bench = readFileSync('examples/benchmark.html', 'utf8');
+for (const file of ['viewport.global.js','templates.global.js']) {
+  copyFileSync('dist/'+file, '_site/'+file);
+  bench = bench.replace('../dist/'+file, file);
+}
+for (const [src, dest] of Object.entries(assets)) bench = bench.replace('"'+src+'"','"'+dest+'"');
+for (const file of ['benchmark.ts','benchmark.js']) copyFileSync('examples/'+file,'_site/'+file);
+writeFileSync('_site/benchmark.html',bench);
 copyFileSync('LICENSE', '_site/LICENSE');
 copyFileSync('node_modules/echarts/LICENSE', '_site/echarts-LICENSE');
 copyFileSync('node_modules/echarts/NOTICE', '_site/echarts-NOTICE');
