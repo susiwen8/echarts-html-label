@@ -1,4 +1,4 @@
-import type { EChartsOption, BarSeriesOption, LineSeriesOption, PieSeriesOption, ScatterSeriesOption } from 'echarts';
+import type { EChartsOption } from 'echarts';
 import type { Chart, LabelParams, LabelRenderer, LabelRule, LabelState, Result } from './index.js';
 import type { Tile } from './bitmap.js';
 import { createEngine, tileFor, tokenStyle, type Target } from './engine.js';
@@ -14,16 +14,23 @@ export interface HtmlLabelFields {
   htmlPlaceholder?: 'native' | 'hidden' | 'previous';
 }
 
-type Supported = BarSeriesOption | LineSeriesOption | PieSeriesOption | ScatterSeriesOption;
+const labelTypes = ['bar','line','scatter','pie','graph','tree','sankey','heatmap',
+  'funnel','sunburst','chord','lines','treemap','map','effectScatter','pictorialBar','radar'] as const;
+type NativeSeries = Exclude<NonNullable<EChartsOption['series']>,unknown[]>;
+type Supported = Extract<NativeSeries,{type?:typeof labelTypes[number]}>;
+type Gauge = Extract<NativeSeries,{type?:'gauge'}>;
 type State = Exclude<LabelState,'normal'>;
-type WithLabels<S> = S extends Supported ? S & {
-  label?: S['label'] & HtmlLabelFields;
-} & { [K in State]?: S[K] & {label?: HtmlLabelFields} } : S;
-type Series = WithLabels<Exclude<NonNullable<EChartsOption['series']>,unknown[]>>;
+type WithLabels<S> = S extends Gauge ? S & {title?:HtmlLabelFields;detail?:HtmlLabelFields}
+  : S extends Supported ? S & {label?:HtmlLabelFields}
+    & (S extends {type?:'treemap'} ? {upperLabel?:HtmlLabelFields} : {})
+    & { [K in State]?: {label?:HtmlLabelFields}
+      & (S extends {type?:'treemap'} ? {upperLabel?:HtmlLabelFields} : {}) }
+  : S;
+type Series = WithLabels<NativeSeries>;
 export type HtmlEChartsOption = Omit<EChartsOption,'series'> & {series?:Series | Series[]};
 
 /** A typed label usable inside a standard EChartsOption. */
-export function htmlLabel<T extends NonNullable<Supported['label']> & HtmlLabelFields>(
+export function htmlLabel<T extends NonNullable<Supported['label'] | Gauge['title'] | Gauge['detail']> & HtmlLabelFields>(
   config:T & {htmlFormatter:LabelRenderer;renderMode?:'html'}
 ) {
   return {show:true,...config,renderMode:'html' as const};
@@ -40,21 +47,29 @@ interface Text {
   ensureState(name:string):{style?:Style};
 }
 interface Host {
+  type?:string;
+  __dimIdx?:number;
+  traverse?(cb:(child:Host)=>void):void;
   getTextContent?():Text|null;
   getSymbolPath?():Host;
 }
 interface Data {
+  tree?:{root?:{dataIndex:number}};
+  getItemLayout?(i:number):unknown;
   count():number;
   getItemGraphicEl(i:number):Host|undefined;
   getItemModel(i:number):{get(path:string[]):unknown};
   getDimension(dim:number):string;
   get(dim:string,i:number):unknown;
 }
+type Role = NonNullable<LabelParams['labelRole']>;
+type Slots = Partial<Record<Role,Label>>;
 type Label = HtmlLabelFields & {show?:boolean;formatter?:unknown};
 interface Model {
   subType:string;
   pipelineContext?:{large?:boolean;progressiveRender?:boolean};
-  option:{label?:Label} & Partial<Record<State,{label?:Label}>>;
+  option:Slots & Partial<Record<State,Slots>>;
+  isAnimationEnabled?():boolean;
   getData():Data;
   getDataParams(i:number):Record<string,any>;
 }
@@ -71,19 +86,23 @@ interface Registers {
   registerUpdateLifecycle(name:'series:beforeupdate',cb:(model:Global,api:Api)=>void):void;
 }
 const states:State[] = ['emphasis','select','blur'];
-const supported = new Set(['bar','line','scatter','pie']);
+const supported = new Set<string>(labelTypes);
 type Tiles = Partial<Record<LabelState,Tile>>;
 interface Item {
   text:Text;
-  data:Data;
-  index:number;
+  current:()=>boolean;
   targets:Partial<Record<LabelState,Target>>;
   nativeStates:Set<State>;
   placeholder:Label['htmlPlaceholder'];
 }
-function textAt(data:Data,index:number) {
-  const el = data.getItemGraphicEl(index);
-  return el?.getTextContent?.() ?? el?.getSymbolPath?.()?.getTextContent?.();
+function enabled(label?:Label):label is Label & {htmlFormatter:LabelRenderer} {
+  return label?.renderMode==='html' && typeof label.htmlFormatter==='function';
+}
+function optedIn(series:Model) {
+  const o = series.option;
+  if (series.subType==='gauge') return enabled(o.title) || enabled(o.detail);
+  return supported.has(series.subType) && (enabled(o.label)
+    || (series.subType==='treemap' && enabled(o.upperLabel)));
 }
 
 function paramsFor(series:Model,data:Data,index:number):LabelParams {
@@ -103,35 +122,95 @@ function paramsFor(series:Model,data:Data,index:number):LabelParams {
     state:'normal',dimensionNames:p.dimensionNames ?? [],encoded};
 }
 
-function collect(series:Model,items:Item[],targets:Target[]) {
-  const option = series.option;
-  const label = option.label!;
-  const data = series.getData();
-  for (let i=0;i<data.count();i++) {
-    const text = textAt(data,i);
-    if (!text || !data.getItemModel(i).get(['label','show'])) continue;
-    const params = paramsFor(series,data,i);
-    const item:Item = {text,data,index:i,targets:{},nativeStates:new Set(),placeholder:label.htmlPlaceholder};
-    const add = (state:LabelState, config:Label, render:LabelRenderer) => {
-      const rule:LabelRule = {
-        render,states:state==='normal' ? undefined : {[state]:render},
-        width:config.htmlWidth,height:config.htmlHeight,
-        cache:config.htmlCache,key:config.htmlKey,version:config.htmlVersion
-      };
-      const target:Target = {params:state==='normal' ? params : {...params,state},rule,priority:0};
-      item.targets[state] = target;
-      targets.push(target);
+// Gauge text is separate from its pointer. Keep the ECharts 6 view fields
+// and radar symbol metadata isolated here, and skip missing hosts safely.
+interface GaugeView { _titleEls?:Text[];_detailEls?:Text[] }
+interface ViewApi { getViewOfSeriesModel?(s:Model):GaugeView }
+interface RadarCoord {getIndicatorAxes?():{name:string}[]}
+interface TreeLayout {width:number;height:number;borderWidth:number;upperLabelHeight:number}
+type Emit = (text:Text,role:Role,current:()=>boolean,extra?:Partial<LabelParams>)=>void;
+function hosts(series:Model,api:Api,data:Data) {
+  const type = series.subType;
+  if (type==='gauge') {
+    const view = (api as ViewApi).getViewOfSeriesModel?.(series);
+    return (i:number,emit:Emit)=>{
+      const title = view?._titleEls?.[i];
+      const detail = view?._detailEls?.[i];
+      if (title) emit(title,'title',()=>view?._titleEls?.[i]===title);
+      // Native value tweens rewrite text on every frame.
+      if (detail && !(series.isAnimationEnabled?.() && data.getItemModel(i).get(['detail','valueAnimation']))) {
+        emit(detail,'detail',()=>view?._detailEls?.[i]===detail);
+      }
     };
-    add('normal',label,label.htmlFormatter!);
-    for (const state of states) {
-      const override = option[state]?.label;
-      if (!override) continue;
-      if (override.renderMode==='native' || override.show===false) item.nativeStates.add(state);
-      else if (typeof override.htmlFormatter==='function') {
-        add(state,{...label,...override},override.htmlFormatter);
-      } else if (override.formatter!=null) item.nativeStates.add(state);
+  }
+  const axes = type==='radar'
+    ? (series as Model & {coordinateSystem?:RadarCoord}).coordinateSystem?.getIndicatorAxes?.() : undefined;
+  return (i:number,emit:Emit)=>{
+    // ECharts adds a synthetic parent above the user's top-level regions.
+    if (type==='treemap' && data.tree?.root?.dataIndex===i) return;
+    const root = data.getItemGraphicEl(i);
+    if (!root) return;
+    function visit(host:Host) {
+      const text = host.getTextContent?.();
+      if (!text) return;
+      const current = ()=>data.getItemGraphicEl(i)===root && host.getTextContent?.()===text;
+      if (type==='radar') {
+        const dim = host.__dimIdx;
+        if (dim===undefined || !Number.isInteger(dim)) return;
+        emit(text,'label',current,{dimensionIndex:dim,indicatorName:axes?.[dim]?.name,
+          dimensionValue:data.get(data.getDimension(dim),i)});
+      } else if (type==='treemap') {
+        const upper = host===root;
+        const layout = data.getItemLayout?.(i) as TreeLayout|undefined;
+        const inset = (layout?.borderWidth ?? 0)*2;
+        emit(text,upper?'upperLabel':'label',current,layout ? {
+          availableWidth:Math.max(0,layout.width-inset),
+          availableHeight:Math.max(0,upper ? layout.upperLabelHeight : layout.height-inset)
+        } : undefined);
+      } else emit(text,'label',current);
     }
-    items.push(item);
+    if (type==='radar' || type==='map' || type==='effectScatter' || type==='pictorialBar' || type==='treemap') {
+      visit(root);
+      root.traverse?.(child=>{ if (child!==root) visit(child); });
+    } else visit(root.getTextContent?.() ? root : root.getSymbolPath?.() ?? root);
+  };
+}
+
+function collect(series:Model,api:Api,items:Item[],targets:Target[]) {
+  const option = series.option;
+  const data = series.getData();
+  const find = hosts(series,api,data);
+  const seen = new Set<Text>();
+  for (let i=0;i<data.count();i++) {
+    let row:LabelParams|undefined;
+    find(i,(text,role,current,extra)=>{
+      const label = option[role];
+      if (!enabled(label) || seen.has(text) || !data.getItemModel(i).get([role,'show'])) return;
+      seen.add(text);
+      row ??= paramsFor(series,data,i);
+      const params = {...row,labelRole:role,...extra};
+      const item:Item = {text,current,targets:{},nativeStates:new Set(),placeholder:label.htmlPlaceholder};
+      const add = (state:LabelState, config:Label, render:LabelRenderer) => {
+        const rule:LabelRule = {
+          render,states:state==='normal' ? undefined : {[state]:render},
+          width:config.htmlWidth,height:config.htmlHeight,
+          cache:config.htmlCache,key:config.htmlKey,version:config.htmlVersion
+        };
+        const target:Target = {params:state==='normal' ? params : {...params,state},rule,priority:0};
+        item.targets[state] = target;
+        targets.push(target);
+      };
+      add('normal',label,label.htmlFormatter);
+      for (const state of states) {
+        const override = option[state]?.[role];
+        if (!override) continue;
+        if (override.renderMode==='native' || override.show===false) item.nativeStates.add(state);
+        else if (typeof override.htmlFormatter==='function') {
+          add(state,{...label,...override},override.htmlFormatter);
+        } else if (override.formatter!=null) item.nativeStates.add(state);
+      }
+      items.push(item);
+    });
   }
 }
 
@@ -203,10 +282,7 @@ function update(model:Global,api:Api) {
   const series:Model[] = [];
   model.eachSeries(s=>{
     if (s.pipelineContext?.large || s.pipelineContext?.progressiveRender) return;
-    const label = s.option.label;
-    if (supported.has(s.subType) && label?.renderMode==='html' && typeof label.htmlFormatter==='function') {
-      series.push(s);
-    }
+    if (optedIn(s)) series.push(s);
   });
   if (!series.length || api.isSSR?.()) {
     sessions.delete(zr);
@@ -233,7 +309,7 @@ function update(model:Global,api:Api) {
     if (zr.painter.getType()!=='canvas') return native('unsupported');
     const batch = await owner.engine.render(()=>{
       const targets:Target[] = [];
-      for (const s of series) collect(s,items,targets);
+      for (const s of series) collect(s,api,items,targets);
       for (const item of items) {
         if (item.placeholder==='hidden') placeholders.push(patch(item,{},true));
         if (item.placeholder==='previous') {
@@ -255,7 +331,7 @@ function update(model:Global,api:Api) {
       return batch.result;
     }
     for (const item of items) {
-      if (textAt(item.data,item.index)!==item.text) continue;
+      if (!item.current()) continue;
       const tiles:Tiles = {};
       for (const state of Object.keys(item.targets) as LabelState[]) {
         const tile = tileFor(item.targets[state]!);

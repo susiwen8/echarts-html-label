@@ -41,6 +41,14 @@ export interface LabelParams {
   readonly seriesIndex: number;
   /** Populated by ECharts for declarative series labels. */
   readonly seriesName?: string;
+  readonly labelRole?: 'label' | 'upperLabel' | 'title' | 'detail';
+  /** Radar vertices retain the full row in value. */
+  readonly dimensionIndex?: number;
+  readonly dimensionValue?: unknown;
+  readonly indicatorName?: string;
+  /** Treemap space in CSS pixels before text padding. */
+  readonly availableWidth?: number;
+  readonly availableHeight?: number;
   readonly seriesType?: string;
   readonly seriesId?: string;
   readonly color?: unknown;

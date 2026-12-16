@@ -1,0 +1,43 @@
+.catalog { display:grid; grid-template-columns:160px minmax(0,1fr); margin-bottom:18px }
+.catalog #examples { display:grid; gap:2px; padding:12px; background:#fbfcff; border-right:1px solid var(--line) }
+.catalog #examples a { font-size:13px; padding:6px 14px; border:0; border-radius:7px }
+.catalog #examples a[aria-current] { background:#eae9ff }
+.catalog .toolbar { padding-block:18px }
+.catalog .stage { display:flex; flex-direction:column; min-width:0 }
+.catalog #chart { flex:auto; min-height:420px; height:460px }
+.series-demo #notice { margin-bottom:20px }
+.series-demo #sourcePanel { margin-bottom:32px }
+.series-demo header nav a:first-child { display:flex }
+.series-demo #chartSource { max-width:135px }
+@media (max-width:850px) {
+  .catalog { display:block }
+  .catalog #examples { grid-template-columns:repeat(5,minmax(0,1fr)); padding:8px 4px; border:0; border-bottom:1px solid var(--line) }
+  .catalog #examples a { padding:5px 0; justify-content:center; font-size:12px }
+  .catalog .toolbar { align-items:start; padding-block:14px }
+  .catalog #chart { height:420px }
+  .series-demo header nav a:last-child { display:none }
+}
+.ehl-tag,.ehl-person,.ehl-day {
+  display:flex; align-items:center; gap:7px; color:#19243d;
+  font:600 12px/1.3 system-ui,sans-serif; white-space:nowrap;
+  font-variant-numeric:tabular-nums; background:#fff;
+}
+.ehl-tag { padding:4px 8px; border-radius:7px; border:1px solid #dce3f0 }
+.ehl-tag strong { color:#5048de }
+.ehl-person { border:1px solid #dce3f0; border-radius:12px; padding:10px; gap:10px; min-width:124px }
+.ehl-person i { width:32px; height:32px; display:grid; place-items:center; color:white; border-radius:50%; font:700 15px system-ui }
+.ehl-person span { display:grid; gap:3px; font-size:14px }
+.ehl-person em { font:500 11px system-ui; color:#566582 }
+.ehl-day { flex-direction:column; gap:3px; background:transparent; font-size:11px }
+.ehl-day i { display:grid; place-items:center; width:32px; height:32px; border-radius:50%; font-style:normal }
+.ehl-day b { background:#fff; border-radius:50%; line-height:25px; width:25px; text-align:center }
+.ehl-tag.reading { font-size:22px; padding:8px 16px; border-radius:12px }
+.ehl-tag.compact { font-size:10px; padding:2px 4px; gap:3px }
+@media (max-width:650px) {
+  .ehl-person { padding:6px; min-width:82px; gap:5px }
+  .ehl-person i { width:22px; height:22px; font-size:12px }
+  .ehl-person span { font-size:12px }
+  .ehl-person em { font-size:10px }
+  .ehl-tag { font-size:11px; gap:4px; padding:3px 5px }
+  .ehl-day { font-size:10px }
+}

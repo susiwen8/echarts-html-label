@@ -8,3 +8,5 @@ examples/benchmark.js
 examples/frameworks.js
 examples/framework-sources.js
 test/frameworks.js
+examples/series.js
+examples/series-sources.js

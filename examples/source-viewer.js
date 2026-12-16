@@ -36,6 +36,10 @@
   }
 
   function showChart() {
+    if (file==='series.css') {
+      locate(location.hash==='#calendar' ? '.ehl-day {' : '.ehl-tag,.ehl-person');
+      return;
+    }
     if (!chartButton) {
       const framework = document.querySelector('#frameworks [aria-current]')?.hash.slice(1) || 'vue';
       locate(file === 'labels.tsx' ? framework+': ' : file === 'main.ts' ? (document.getElementById('method').textContent === 'chart.setOption' ? 'htmlFormatter:' : 'labels.setOption') : '');

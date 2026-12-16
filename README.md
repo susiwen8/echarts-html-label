@@ -2,7 +2,7 @@
 
 为 Apache ECharts 6 的 Canvas 图表添加 CSS 排版的系列与组件标签。独立 TypeScript 包，提供 ESM、CommonJS、浏览器全局变量及类型声明。除宿主 ECharts 外无运行时依赖。当前为 0.1.0 预览版，未发布到 npm。
 
-[在线示例](https://susiwen8.github.io/echarts-html-label/) · [交互图](https://susiwen8.github.io/echarts-html-label/#interactive) · [柱状图](https://susiwen8.github.io/echarts-html-label/#bar) · [环形图](https://susiwen8.github.io/echarts-html-label/#pie) · [散点图](https://susiwen8.github.io/echarts-html-label/#scatter) · [组合图](https://susiwen8.github.io/echarts-html-label/#components)
+[15 种系列标签示例](https://susiwen8.github.io/echarts-html-label/series.html) · [在线示例](https://susiwen8.github.io/echarts-html-label/) · [交互图](https://susiwen8.github.io/echarts-html-label/#interactive) · [柱状图](https://susiwen8.github.io/echarts-html-label/#bar) · [环形图](https://susiwen8.github.io/echarts-html-label/#pie) · [散点图](https://susiwen8.github.io/echarts-html-label/#scatter) · [组合图](https://susiwen8.github.io/echarts-html-label/#components)
 
 点击「查看示例源码」默认显示 TypeScript 源码 `demo.ts`，也可以查看和复制编译后的 `demo.js` 和样式 `demo.css`。切换图表时，TS 和 JS 面板会定位到相应的配置。
 
@@ -72,10 +72,42 @@ if (result.mode !== 'cancelled') {
 | `htmlWidth`、`htmlHeight` | 可选的正整数 CSS 像素尺寸，未设置时测量实际内容。 |
 | `htmlPlaceholder` | 等待期间默认显示原生标签。可选 `'hidden'` 或 `'previous'`，后者在同系列、同渲染函数和同一标签图元复用时显示上一次快照。 |
 
-- 支持 bar、pie、普通 scatter 和有可见 symbol 的 line。只处理系列级配置且已有可见标签图元的数据项，跳过 large 和渐进式绘制。布局仍由 ECharts 控制，饼图引导线等几何布局不会按异步快照尺寸完整重算。
+- 支持下表所列的系列。只处理系列级配置且已有可见标签图元的数据项，跳过 large 和渐进式绘制。布局仍由 ECharts 控制，饼图引导线等几何布局不会按异步快照尺寸完整重算。
 - `emphasis.label`、`select.label` 和 `blur.label` 可分别提供 `htmlFormatter`，未提供时默认沿用正常态快照。可用 `renderMode: 'native'` 或原生 formatter 覆盖某个状态。快照不保留 DOM 事件或框架订阅。
 - 继续使用原生 merge、resize、dataZoom 和 lazyUpdate。导出前等待 `whenHtmlLabelsReady(chart)`，连续更新时跟随最新一轮。它只等待标签，图表动画另行处理。返回值包含模式、绘制数、复用数和可选的逐项错误。浏览器不支持时不会调用 HTML 工厂或挂载组件。
 - 每轮默认最多处理 5,000 个数据项、512 个新快照，位图预算 32 MiB。超限部分保留原生标签。需要自定义预算或绘制坐标轴、图例、标题等组件时使用下方命令式接口。两种接口应避免同时管理同一标签。
+
+### 支持的系列与标签位置
+
+[系列图表](https://susiwen8.github.io/echarts-html-label/series.html) 可切换原生文字、查看 TypeScript 和 CSS、重复绘制和导出 PNG。
+
+| 系列或场景 | 配置入口 | 数据说明 |
+| --- | --- | --- |
+| bar、pie、scatter、line | label | 折线需要可见的 symbol。 |
+| [graph](https://susiwen8.github.io/echarts-html-label/series.html#graph)、tree、[sankey](https://susiwen8.github.io/echarts-html-label/series.html#sankey)、chord | label | 节点标签，连线的 edgeLabel 保持原生。 |
+| heatmap、[日历热力图](https://susiwen8.github.io/echarts-html-label/series.html#calendar) | label | 直角坐标与 calendar 的每个单元格使用当前数据项。无独立标签的地理热力图不适用。 |
+| funnel、sunburst、lines | label | 漏斗块、扇区、路径各自的标签。 |
+| treemap | label、upperLabel | 分别配置叶节点和父区域，跳过虚拟根节点。可按 availableWidth 和 availableHeight 调整卡片内容，过小可返回 null。 |
+| map、effectScatter、pictorialBar | label | 从区域或图形组中找到原生标签。地图示例使用虚构 GeoJSON 分区。 |
+| radar | label | 每个可见指标独立调用。value 保留完整数据，dimensionIndex、indicatorName 和 dimensionValue 标识当前指标。 |
+| gauge | title、detail | 分别控制名称和读数。开启图表动画并启用 detail.valueAnimation 时数值保持原生，避免与逐帧插值冲突。 |
+
+回调中的 `labelRole` 表示具体入口。手动缓存键会按入口与雷达指标隔离。依赖尺寸、内容或外部主题时请把它们纳入手动键，或使用自动缓存。雷达图和仪表盘读取 ECharts 6 的内部指标与文字图元，找不到对应图元时保留原生标签。
+
+```ts
+const radar = {
+  type: 'radar',
+  label: htmlLabel({
+    htmlFormatter: p => [p.indicatorName, p.dimensionValue].join(' '),
+    htmlCache: 'auto'
+  })
+};
+const gauge = {
+  type: 'gauge',
+  title: htmlLabel({ htmlFormatter: p => p.name }),
+  detail: htmlLabel({ htmlFormatter: p => String(p.value) + '%' })
+};
+```
 
 ## 命令式接入
 

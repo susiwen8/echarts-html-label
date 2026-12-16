@@ -631,7 +631,7 @@ function createEngine(chart, options, overlay) {
   }
   function cacheKey(rule, params, render2) {
     if (rule.cache === false) return;
-    const prefix = [params.target, params.componentIndex, params.state, rule.width, rule.height, rule.version];
+    const prefix = [params.target, params.componentIndex,params.state,params.labelRole,params.dimensionIndex,rule.width, rule.height, rule.version];
     if (rule.key) {
       const id = rule.key(params);
       if (typeof id !== "string" && !Number.isFinite(id)) throw new TypeError("Invalid cache key");
@@ -869,11 +869,18 @@ function htmlLabel(config) {
   return { show: true, ...config, renderMode: "html" };
 }
 var states = ["emphasis", "select", "blur"];
-var supported = /* @__PURE__ */ new Set(["bar", "line", "scatter", "pie"]);
-function textAt(data, index) {
-  const el = data.getItemGraphicEl(index);
-  return el?.getTextContent?.() ?? el?.getSymbolPath?.()?.getTextContent?.();
+const supported = new Set(['bar','line','scatter','pie','graph','tree','sankey','heatmap',
+  'funnel','sunburst','chord','lines','treemap','map','effectScatter','pictorialBar','radar']);
+function enabled(label) {
+  return label?.renderMode==='html' && typeof label.htmlFormatter==='function';
 }
+function optedIn(series) {
+  const o = series.option;
+  if (series.subType==='gauge') return enabled(o.title) || enabled(o.detail);
+  return supported.has(series.subType) && (enabled(o.label)
+    || (series.subType==='treemap' && enabled(o.upperLabel)));
+}
+
 function paramsFor(series, data, index) {
   const p = series.getDataParams(index);
   const encoded = /* @__PURE__ */ Object.create(null);
@@ -900,41 +907,98 @@ function paramsFor(series, data, index) {
     encoded
   };
 }
-function collect(series, items, targets) {
-  const option = series.option;
-  const label = option.label;
-  const data = series.getData();
-  for (let i = 0; i < data.count(); i++) {
-    const text = textAt(data, i);
-    if (!text || !data.getItemModel(i).get(["label", "show"])) continue;
-    const params = paramsFor(series, data, i);
-    const item = { text, data, index: i, targets: {}, nativeStates: /* @__PURE__ */ new Set(), placeholder: label.htmlPlaceholder };
-    const add = (state, config, render) => {
-      const rule = {
-        render,
-        states: state === "normal" ? void 0 : { [state]: render },
-        width: config.htmlWidth,
-        height: config.htmlHeight,
-        cache: config.htmlCache,
-        key: config.htmlKey,
-        version: config.htmlVersion
-      };
-      const target = { params: state === "normal" ? params : { ...params, state }, rule, priority: 0 };
-      item.targets[state] = target;
-      targets.push(target);
+// Gauge text is separate from its pointer. Keep the ECharts 6 view fields
+// and radar symbol metadata isolated here, and skip missing hosts safely.
+
+
+
+
+
+function hosts(series,api,data) {
+  const type = series.subType;
+  if (type==='gauge') {
+    const view = (api).getViewOfSeriesModel?.(series);
+    return (i,emit)=>{
+      const title = view?._titleEls?.[i];
+      const detail = view?._detailEls?.[i];
+      if (title) emit(title,'title',()=>view?._titleEls?.[i]===title);
+      // Native value tweens rewrite text on every frame.
+      if (detail && !(series.isAnimationEnabled?.() && data.getItemModel(i).get(['detail','valueAnimation']))) {
+        emit(detail,'detail',()=>view?._detailEls?.[i]===detail);
+      }
     };
-    add("normal", label, label.htmlFormatter);
-    for (const state of states) {
-      const override = option[state]?.label;
-      if (!override) continue;
-      if (override.renderMode === "native" || override.show === false) item.nativeStates.add(state);
-      else if (typeof override.htmlFormatter === "function") {
-        add(state, { ...label, ...override }, override.htmlFormatter);
-      } else if (override.formatter != null) item.nativeStates.add(state);
+  }
+  const axes = type==='radar'
+    ? (series).coordinateSystem?.getIndicatorAxes?.() : undefined;
+  return (i,emit)=>{
+    // ECharts adds a synthetic parent above the user's top-level regions.
+    if (type==='treemap' && data.tree?.root?.dataIndex===i) return;
+    const root = data.getItemGraphicEl(i);
+    if (!root) return;
+    function visit(host) {
+      const text = host.getTextContent?.();
+      if (!text) return;
+      const current = ()=>data.getItemGraphicEl(i)===root && host.getTextContent?.()===text;
+      if (type==='radar') {
+        const dim = host.__dimIdx;
+        if (dim===undefined || !Number.isInteger(dim)) return;
+        emit(text,'label',current,{dimensionIndex:dim,indicatorName:axes?.[dim]?.name,
+          dimensionValue:data.get(data.getDimension(dim),i)});
+      } else if (type==='treemap') {
+        const upper = host===root;
+        const layout = data.getItemLayout?.(i);
+        const inset = (layout?.borderWidth ?? 0)*2;
+        emit(text,upper?'upperLabel':'label',current,layout ? {
+          availableWidth:Math.max(0,layout.width-inset),
+          availableHeight:Math.max(0,upper ? layout.upperLabelHeight : layout.height-inset)
+        } : undefined);
+      } else emit(text,'label',current);
     }
-    items.push(item);
+    if (type==='radar' || type==='map' || type==='effectScatter' || type==='pictorialBar' || type==='treemap') {
+      visit(root);
+      root.traverse?.(child=>{ if (child!==root) visit(child); });
+    } else visit(root.getTextContent?.() ? root : root.getSymbolPath?.() ?? root);
+  };
+}
+
+function collect(series,api,items,targets) {
+  const option = series.option;
+  const data = series.getData();
+  const find = hosts(series,api,data);
+  const seen = new Set();
+  for (let i=0;i<data.count();i++) {
+    let row;
+    find(i,(text,role,current,extra)=>{
+      const label = option[role];
+      if (!enabled(label) || seen.has(text) || !data.getItemModel(i).get([role,'show'])) return;
+      seen.add(text);
+      if (!row) row = paramsFor(series,data,i);
+      const params = {...row,labelRole:role,...extra};
+      const item = {text,current,targets:{},nativeStates:new Set(),placeholder:label.htmlPlaceholder};
+      const add = (state, config, render) => {
+        const rule = {
+          render,states:state==='normal' ? undefined : {[state]:render},
+          width:config.htmlWidth,height:config.htmlHeight,
+          cache:config.htmlCache,key:config.htmlKey,version:config.htmlVersion
+        };
+        const target = {params:state==='normal' ? params : {...params,state},rule,priority:0};
+        item.targets[state] = target;
+        targets.push(target);
+      };
+      add('normal',label,label.htmlFormatter);
+      for (const state of states) {
+        const override = option[state]?.[role];
+        if (!override) continue;
+        if (override.renderMode==='native' || override.show===false) item.nativeStates.add(state);
+        else if (typeof override.htmlFormatter==='function') {
+          add(state,{...label,...override},override.htmlFormatter);
+        } else if (override.formatter!=null) item.nativeStates.add(state);
+      }
+      items.push(item);
+    });
   }
 }
+
 function decorated(style, tile) {
   if (!tile) return { ...style, text: "", opacity: 0 };
   const { width, height } = tile;
@@ -1004,10 +1068,7 @@ function update(model, api) {
   const series = [];
   model.eachSeries((s) => {
     if (s.pipelineContext?.large || s.pipelineContext?.progressiveRender) return;
-    const label = s.option.label;
-    if (supported.has(s.subType) && label?.renderMode === "html" && typeof label.htmlFormatter === "function") {
-      series.push(s);
-    }
+    if (optedIn(s)) series.push(s);
   });
   if (!series.length || api.isSSR?.()) {
     sessions.delete(zr);
@@ -1033,7 +1094,7 @@ function update(model, api) {
     if (zr.painter.getType() !== "canvas") return native("unsupported");
     const batch = await owner.engine.render(() => {
       const targets = [];
-      for (const s of series) collect(s, items, targets);
+      for (const s of series) collect(s,api,items,targets);
       for (const item of items) {
         if (item.placeholder === "hidden") placeholders.push(patch(item, {}, true));
         if (item.placeholder === "previous") {
@@ -1055,7 +1116,7 @@ function update(model, api) {
       return batch.result;
     }
     for (const item of items) {
-      if (textAt(item.data, item.index) !== item.text) continue;
+      if (!item.current()) continue;
       const tiles = {};
       for (const state of Object.keys(item.targets)) {
         const tile = tileFor(item.targets[state]);

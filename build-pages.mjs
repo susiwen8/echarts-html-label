@@ -39,3 +39,8 @@ for (const file of ['frameworks.js','framework-sources.js']) copyFileSync('examp
 for (const lib of ['react','react-dom','scheduler','vue','svelte']) {
   copyFileSync('node_modules/'+lib+'/LICENSE'+(lib==='svelte'?'.md':''),'_site/'+lib+'-LICENSE');
 }
+
+let series = readFileSync('examples/series.html','utf8');
+for (const [src,dest] of Object.entries(assets)) series=series.replace('"'+src+'"','"'+dest+'"');
+writeFileSync('_site/series.html',series);
+for (const file of ['series.css','series.js','series-sources.js']) copyFileSync('examples/'+file,'_site/'+file);

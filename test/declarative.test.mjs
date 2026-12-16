@@ -22,9 +22,10 @@ function setup({supported=true,paint=true}={}) {
     useStyle(style){this.style=style},
     ensureState(s){return this.states[s]??={style:{text:s}}}
   }));
+  const hosts = texts.map(text=>({getTextContent:()=>text}));
   const data = {
     count:()=>texts.length, getItemModel:()=>({get:()=>true}),
-    getItemGraphicEl:i=>({getTextContent:()=>texts[i]})
+    getItemGraphicEl:i=>hosts[i]
   };
   const series = {
     subType:'bar',option:{},getData:()=>data,

@@ -1,4 +1,4 @@
-import type { EChartsOption, BarSeriesOption, LineSeriesOption, PieSeriesOption, ScatterSeriesOption } from 'echarts';
+import type { EChartsOption } from 'echarts';
 import type { Chart, LabelRenderer, LabelRule, LabelState, Result } from './index.js';
 export interface HtmlLabelFields {
     renderMode?: 'html' | 'native';
@@ -10,21 +10,24 @@ export interface HtmlLabelFields {
     htmlHeight?: number;
     htmlPlaceholder?: 'native' | 'hidden' | 'previous';
 }
-type Supported = BarSeriesOption | LineSeriesOption | PieSeriesOption | ScatterSeriesOption;
-type State = Exclude<LabelState, 'normal'>;
-type WithLabels<S> = S extends Supported ? S & {
-    label?: S['label'] & HtmlLabelFields;
-} & {
-    [K in State]?: S[K] & {
-        label?: HtmlLabelFields;
-    };
-} : S;
-type Series = WithLabels<Exclude<NonNullable<EChartsOption['series']>, unknown[]>>;
+declare const labelTypes: readonly ['bar','line','scatter','pie','graph','tree','sankey','heatmap',
+  'funnel','sunburst','chord','lines','treemap','map','effectScatter','pictorialBar','radar'];
+type NativeSeries = Exclude<NonNullable<EChartsOption['series']>,unknown[]>;
+type Supported = Extract<NativeSeries,{type?:typeof labelTypes[number]}>;
+type Gauge = Extract<NativeSeries,{type?:'gauge'}>;
+type State = Exclude<LabelState,'normal'>;
+type WithLabels<S> = S extends Gauge ? S & {title?:HtmlLabelFields;detail?:HtmlLabelFields}
+  : S extends Supported ? S & {label?:HtmlLabelFields}
+    & (S extends {type?:'treemap'} ? {upperLabel?:HtmlLabelFields} : {})
+    & { [K in State]?: {label?:HtmlLabelFields}
+      & (S extends {type?:'treemap'} ? {upperLabel?:HtmlLabelFields} : {}) }
+  : S;
+type Series = WithLabels<NativeSeries>;
 export type HtmlEChartsOption = Omit<EChartsOption, 'series'> & {
     series?: Series | Series[];
 };
 /** A typed label usable inside a standard EChartsOption. */
-export declare function htmlLabel<T extends NonNullable<Supported['label']> & HtmlLabelFields>(config: T & {
+export declare function htmlLabel<T extends NonNullable<Supported['label'] | Gauge['title'] | Gauge['detail']> & HtmlLabelFields>(config: T & {
     htmlFormatter: LabelRenderer;
     renderMode?: 'html';
 }): {
@@ -45,10 +48,15 @@ interface Text {
     };
 }
 interface Host {
+  type?:string;
+  __dimIdx?:number;
+  traverse?(cb:(child:Host)=>void):void;
     getTextContent?(): Text | null;
     getSymbolPath?(): Host;
 }
 interface Data {
+  tree?:{root?:{dataIndex:number}};
+  getItemLayout?(i:number):unknown;
     count(): number;
     getItemGraphicEl(i: number): Host | undefined;
     getItemModel(i: number): {
@@ -57,6 +65,8 @@ interface Data {
     getDimension(dim: number): string;
     get(dim: string, i: number): unknown;
 }
+type Role = NonNullable<LabelParams['labelRole']>;
+type Slots = Partial<Record<Role,Label>>;
 type Label = HtmlLabelFields & {
     show?: boolean;
     formatter?: unknown;
@@ -67,12 +77,9 @@ interface Model {
         large?: boolean;
         progressiveRender?: boolean;
     };
-    option: {
-        label?: Label;
-    } & Partial<Record<State, {
-        label?: Label;
-    }>>;
-    getData(): Data;
+    option:Slots & Partial<Record<State,Slots>>;
+  isAnimationEnabled?():boolean;
+  getData(): Data;
     getDataParams(i: number): Record<string, any>;
 }
 interface Api {

@@ -36,6 +36,14 @@ async function check(browser, fallback, requireNative) {
   if (fallback) assert.match(declarative,/no factories/);
   else if (requireNative) assert.match(declarative,/2x PNG contains HTML pixels/);
   assert.deepEqual(errors,[]);
+  await page.goto(pathToFileURL(path.join(__dirname,'series.html')).href);
+  await page.waitForFunction(() => /^(PASS|FAIL)/.test(document.querySelector('#results').textContent));
+  const series = await page.locator('#results').textContent();
+  console.log(series);
+  assert.match(series,/^PASS/);
+  if (fallback) assert.match(series,/native fallback/);
+  else if (requireNative) assert.match(series,/HTML snapshots/);
+  assert.deepEqual(errors,[]);
   await page.close();
 }
 
@@ -110,6 +118,29 @@ async function checkDemo(browser) {
     await page.waitForFunction(()=>document.querySelector('#stats').textContent.includes('新绘制 5'));
     assert.match(await page.locator('#sourceCode .current').textContent(), /htmlFormatter/);
     console.log('PASS framework demo, API switch, single edit and TSX source');
+
+    await page.goto(pathToFileURL(path.join(__dirname,'../examples/series.html')).href);
+    await page.waitForSelector('#examples a[aria-current]');
+    const ids=await page.locator('#examples a').evaluateAll(links=>links.map(link=>link.hash));
+    assert.equal(ids.length,15);
+    for (const id of ids) {
+      if (id!=='#graph') await page.locator('#examples a[href="'+id+'"]').click();
+      await page.waitForFunction(hash=>document.querySelector('#examples [aria-current]')?.hash===hash
+        && !document.getElementById('save').disabled,id);
+      const info=await page.evaluate(()=>[
+        document.getElementById('status').dataset.mode,document.getElementById('notice').textContent,
+        document.documentElement.scrollWidth<=innerWidth,document.querySelectorAll('[data-ehl-layer]').length
+      ]);
+      assert.deepEqual(info,['html','',true,0],id+' '+JSON.stringify(info));
+      console.log('PASS gallery',id,await page.locator('#stats').textContent());
+    }
+    await page.locator('#toggleSource').click();
+    assert.match(await page.locator('#sourceCode .current').textContent(),/象形柱图配置/);
+    await page.locator('#richMode').click();
+    await page.waitForSelector('#status[data-mode=native]');
+    await page.locator('#cssMode').click();
+    await page.waitForSelector('#status[data-mode=html]');
+    console.log('PASS series gallery, native toggle, TypeScript source and mobile width');
   } finally {
     await page.close();
   }

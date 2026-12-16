@@ -104,7 +104,7 @@ export function createEngine(chart:Pick<Chart,'getDom'|'getZr'>, options:Options
 
   function cacheKey(rule: LabelRule, params: LabelParams, render: LabelRenderer) {
     if (rule.cache === false) return;
-    const prefix = [params.target,params.componentIndex,params.state,rule.width,rule.height,rule.version];
+    const prefix = [params.target,params.componentIndex,params.state,params.labelRole,params.dimensionIndex,rule.width,rule.height,rule.version];
     if (rule.key) {
       const id = rule.key(params);
       if (typeof id !== 'string' && !Number.isFinite(id)) throw new TypeError('Invalid cache key');
