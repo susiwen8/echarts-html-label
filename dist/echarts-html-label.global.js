@@ -88,6 +88,7 @@ var EChartsHtmlLabel = (() => {
     const waiting = /* @__PURE__ */ new Set();
     const promises = [];
     for (const task of tasks) {
+      if (task.failure) continue;
       const images = Array.from(task.box.querySelectorAll?.("img") ?? []);
       if (!images.length) continue;
       waiting.add(task);
@@ -135,12 +136,49 @@ var EChartsHtmlLabel = (() => {
     if (rule.width) box.style.width = rule.width + "px";
     if (rule.height) box.style.height = rule.height + "px";
     if (typeof content === "string") box.textContent = content;
-    else {
-      if (content.nodeType !== 1 || content.parentNode || content.ownerDocument !== doc)
+    else if ("mountBatch" in content && content.kind === "ehl-snapshot") {
+      return { box, component: content, key, width: rule.width ?? 0, height: rule.height ?? 0 };
+    } else {
+      if (!("nodeType" in content) || content.nodeType !== 1 || content.parentNode || content.ownerDocument !== doc)
         throw new TypeError("Return a new detached element from the chart document");
       box.append(content);
     }
     return { box, key, width: rule.width ?? 0, height: rule.height ?? 0 };
+  }
+  async function mountComponents(tasks, mounted, signal, timeout) {
+    const groups = /* @__PURE__ */ new Map();
+    for (const task of tasks) {
+      const mount = task.component?.mountBatch;
+      if (!mount) continue;
+      if (!groups.has(mount)) groups.set(mount, []);
+      groups.get(mount).push(task);
+    }
+    await Promise.all([...groups].map(async ([mount, group]) => {
+      if (signal.aborted) return;
+      let timer;
+      let abort;
+      try {
+        const batch = mount(group.map((task) => ({
+          target: task.box,
+          value: task.component.value,
+          fail(error) {
+            task.failure ?? (task.failure = asError(error));
+          }
+        })), signal);
+        mounted.push(batch);
+        await Promise.race([batch.ready, new Promise((resolve, reject) => {
+          timer = setTimeout(() => reject(new Timeout("Component commit timeout")), timeout);
+          abort = resolve;
+          signal.addEventListener("abort", abort, { once: true });
+          if (signal.aborted) resolve();
+        })]);
+      } catch (error) {
+        for (const task of group) task.failure ?? (task.failure = asError(error));
+      } finally {
+        clearTimeout(timer);
+        if (abort) signal.removeEventListener("abort", abort);
+      }
+    }));
   }
   async function rasterize(doc, support, tasks, order, rejected, ratio, budget, timeout, wait, signal, store) {
     const { canvas, ctx } = support;
@@ -150,7 +188,12 @@ var EChartsHtmlLabel = (() => {
     canvas.style.cssText = "position:fixed;left:0;top:0;pointer-events:none;opacity:0;width:1px;height:1px;display:block;margin:0;padding:0;border:0";
     for (const task of tasks) canvas.append(task.box);
     doc.body.append(canvas);
+    const mounted = [];
     try {
+      if (tasks.some((task) => task.component)) {
+        await mountComponents(tasks, mounted, signal, timeout);
+        if (signal.aborted) return;
+      }
       if (wait && (doc.fonts || tasks.some((t) => t.box.querySelector?.("img")))) {
         await waitForAssets(doc, tasks, signal, timeout);
       }
@@ -190,6 +233,7 @@ var EChartsHtmlLabel = (() => {
       canvas.style.height = Math.ceil(maxH / ratio) + "px";
       await paint(canvas, signal, timeout, () => {
         for (const { task, w, h } of sizes) {
+          if (task.failure) continue;
           try {
             ctx.clearRect(0, 0, w, h);
             ctx.drawElementImage(task.box, 0, 0, w, h);
@@ -212,6 +256,7 @@ var EChartsHtmlLabel = (() => {
     } catch (error) {
       for (const task of tasks) task.failure ?? (task.failure = asError(error));
     } finally {
+      if (mounted.length) await Promise.allSettled(mounted.map(async (batch) => batch.dispose()));
       canvas.remove();
       canvas.width = canvas.height = 0;
     }
@@ -1168,6 +1213,7 @@ var EChartsHtmlLabel = (() => {
           const content = render(params);
           if (content === null) continue;
           const task = createTask(doc, rule, content, key);
+          if (mount && task.component) throw new TypeError("Component snapshots cannot use interactive or layout");
           pending.push(task);
           order.add(task);
           if (mount) live.add(task);

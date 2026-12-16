@@ -1,6 +1,6 @@
 import { selectPoints, type Frame, type Data, type Candidate } from './selection.js';
 import { context, createTask, positive, rasterize, type Task, type Tile } from './bitmap.js';
-import type { Chart, ImageOptions } from './index.js';
+import type { Chart, ImageOptions, LabelContent } from './index.js';
 
 export interface Point {
   /** Original index before dataZoom filtering. */
@@ -20,9 +20,9 @@ export interface ViewportOptions {
   maxBytes?: number;
   timeoutMs?: number;
   priority?(point: Point): number;
-  render(point: Point): HTMLElement | string | null;
+  render(point: Point): LabelContent;
   /** Simpler template when visible points outnumber the label budget. */
-  compact?(point: Point): HTMLElement | string | null;
+  compact?(point: Point): LabelContent;
   /** Include any external dependencies. Detail level is already isolated. */
   key?(point: Point): string | number;
 }

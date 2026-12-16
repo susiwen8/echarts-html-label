@@ -18,6 +18,12 @@ for (const name of ['templates','viewport']) {
   copyFileSync('dist/'+name+'.d.ts','dist/'+name+'.d.cts');
 }
 
+// Keep all host frameworks external, including in CommonJS builds.
+for (const name of ['vue','react','svelte']) {
+  buildSync({...bundle,entryPoints:['src/'+name+'.ts'],format:'cjs',packages:'external',outfile:'dist/'+name+'.cjs'});
+  copyFileSync('dist/'+name+'.d.ts','dist/'+name+'.d.cts');
+}
+
 // Compile the example against the freshly built public declarations.
 execFileSync(process.execPath, [require.resolve('typescript/bin/tsc'), '-p', 'examples/tsconfig.json'], {stdio:'inherit'});
 
@@ -27,3 +33,6 @@ for (const name of ['demo.ts', 'demo.js', 'demo.css', 'benchmark.ts', 'benchmark
   files[name] = readFileSync('examples/' + name, 'utf8');
 }
 writeFileSync('examples/source-files.js', 'const exampleSources = ' + JSON.stringify(files) + ';\n');
+
+execFileSync(process.execPath, [require.resolve('typescript/bin/tsc'), '-p', 'examples/frameworks/tsconfig.json'], {stdio:'inherit'});
+await import('./build-frameworks.mjs');

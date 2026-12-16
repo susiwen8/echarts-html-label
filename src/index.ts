@@ -1,3 +1,5 @@
+import type { LabelComponent } from './component.js';
+export type { LabelComponent } from './component.js';
 import { context, createTask, Limit, positive, rasterize, reason, type Tile, type Task } from './bitmap.js';
 import { axisPatch, numericRules, watchTicks, type AxisTicks } from './ticks.js';
 import { createOverlay, makeSlot } from './overlay.js';
@@ -45,7 +47,8 @@ export interface LabelParams {
   /** Values grouped by encode role, including x, y, itemName and tooltip. */
   readonly encoded: Readonly<Record<string, readonly unknown[]>>;
 }
-export type LabelRenderer = (params: LabelParams) => HTMLElement | string | null;
+export type LabelContent = HTMLElement | string | LabelComponent | null;
+export type LabelRenderer = (params: LabelParams) => LabelContent;
 export interface LabelRule {
   target?: LabelTarget;
   /** Read numeric ticks from the chart after its initial layout and on zoom. */
@@ -715,6 +718,7 @@ export function createHtmlLabels(chart: Chart, options: Options = {}) {
         const content = render(params);
         if (content === null) continue;
         const task = createTask(doc,rule,content,key);
+        if (mount && task.component) throw new TypeError('Component snapshots cannot use interactive or layout');
         pending.push(task);
         order.add(task);
         if (mount) live.add(task);

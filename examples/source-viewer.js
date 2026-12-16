@@ -36,6 +36,11 @@
   }
 
   function showChart() {
+    if (!chartButton) {
+      const framework = document.querySelector('#frameworks [aria-current]')?.hash.slice(1) || 'vue';
+      locate(file === 'labels.tsx' ? framework+': ' : file === 'main.ts' ? 'labels.setOption' : '');
+      return;
+    }
     const current = document.querySelector('#examples [aria-current]');
     chartButton.textContent = current ? current.textContent.trim() + '配置' : '性能测试配置';
     locate('// ' + chartButton.textContent);
@@ -47,7 +52,7 @@
       button.setAttribute('aria-pressed', String(button.dataset.file === file));
     }
     copyText.textContent = '复制源码';
-    shortcuts.hidden = file === 'demo.css';
+    if (shortcuts) shortcuts.hidden = file === 'demo.css';
     const fragment = document.createDocumentFragment();
     const lines = exampleSources[file].split('\n');
     lines.forEach((text, index) => {
@@ -74,10 +79,10 @@
   for (const button of files) {
     button.onclick = () => showFile(button.dataset.file);
   }
-  chartButton.onclick = showChart;
-  document.getElementById('tileSource').onclick = () => locate(file.startsWith('benchmark.') ? 'const templates' : location.hash === '#interactive' ? 'const liveCard'
+  if (chartButton) chartButton.onclick = showChart;
+  if (shortcuts) document.getElementById('tileSource').onclick = () => locate(file.startsWith('benchmark.') ? 'const templates' : location.hash === '#interactive' ? 'const liveCard'
     : location.hash === '#components' ? 'const componentRenderer' : 'function tile(');
-  document.getElementById('setupSource').onclick = () => locate('const rule');
+  if (shortcuts) document.getElementById('setupSource').onclick = () => locate('const rule');
   window.addEventListener('hashchange', () => {
     if (!panel.hidden && file !== 'demo.css') showChart();
   });

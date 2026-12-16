@@ -20,6 +20,14 @@ async function check(browser, fallback, requireNative) {
   assert.deepEqual(errors,[]);
   if (fallback) assert.match(text,/native fallback/);
   else if (requireNative) assert.match(text,/3x PNG color samples/);
+  await page.goto(pathToFileURL(path.join(__dirname,'frameworks.html')).href);
+  await page.waitForFunction(() => /^(PASS|FAIL)/.test(document.querySelector('#results').textContent));
+  const components = await page.locator('#results').textContent();
+  console.log(components);
+  assert.match(components,/^PASS/);
+  if (fallback) assert.match(components,/native fallback without mounting/);
+  else if (requireNative) assert.match(components,/mixed frameworks in one paint/);
+  assert.deepEqual(errors,[]);
   await page.close();
 }
 
@@ -72,6 +80,20 @@ async function checkDemo(browser) {
     await page.setViewportSize({width:390,height:840});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     console.log('PASS benchmark template selection, cache, inline TypeScript and mobile width');
+    await page.goto(pathToFileURL(path.join(__dirname,'../examples/frameworks.html')).href);
+    for (const framework of ['vue','react','svelte']) {
+      if (framework!=='vue') await page.locator('#frameworks a[href="#'+framework+'"]').click();
+      await page.waitForFunction(()=>document.querySelector('#stats').textContent.includes('新绘制 5'));
+      await page.locator('#again').click();
+      await page.waitForFunction(()=>document.querySelector('#stats').textContent.includes('复用 5'));
+      assert.equal(await page.locator('[data-ehl-layer],canvas[data-echarts-html-label]').count(),0);
+    }
+    await page.locator('#change').click();
+    await page.waitForFunction(()=>document.querySelector('#stats').textContent.includes('复用 4'));
+    await page.locator('#toggleSource').click();
+    assert.match(await page.locator('#sourceCode .current').textContent(), /svelteLabel/);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    console.log('PASS framework demo, single edit and TSX source');
   } finally {
     await page.close();
   }

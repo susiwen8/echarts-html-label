@@ -31,3 +31,11 @@ writeFileSync('_site/benchmark.html',bench);
 copyFileSync('LICENSE', '_site/LICENSE');
 copyFileSync('node_modules/echarts/LICENSE', '_site/echarts-LICENSE');
 copyFileSync('node_modules/echarts/NOTICE', '_site/echarts-NOTICE');
+
+const frameworks = readFileSync('examples/frameworks.html','utf8')
+  .replace('../node_modules/echarts/dist/echarts.min.js','echarts.min.js');
+writeFileSync('_site/frameworks.html',frameworks);
+for (const file of ['frameworks.js','framework-sources.js']) copyFileSync('examples/'+file,'_site/'+file);
+for (const lib of ['react','react-dom','scheduler','vue','svelte']) {
+  copyFileSync('node_modules/'+lib+'/LICENSE'+(lib==='svelte'?'.md':''),'_site/'+lib+'-LICENSE');
+}

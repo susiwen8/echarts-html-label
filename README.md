@@ -114,6 +114,57 @@ console.log(changed.rendered, changed.reused, changed.issues);
 - `updateData` 从最近成功提交的原配置生成新配置，支持 `{ seriesIndex, dataIndex, data }` 或 `{ datasetIndex, dataIndex, data }`。下标从 0 起，不含表头。按列组织的对象用完整对象行，转置数据集用完整数组行。同一个数据集按不同方向或不同表头解释时，请改用完整的 `setOption`。
 - 连续提交补丁时会合并尚在绘制的行变更，同一位置以后一次为准。完整的 `setOption` 会替换待处理的补丁。增量复用的是标签位图，仍需扫描候选数据并调用 ECharts 的 `setOption`。插入、删除、排序或更改模板时请提交完整配置。
 
+## Vue、React 和 Svelte 组件快照
+
+运行 `npm run build:pages` 后打开 `_site/frameworks.html`，或在示例首页点击「框架组件」。示例使用实际编译的 Vue 单文件组件、React TSX 和 Svelte 组件，页面内可查看和复制源码。
+
+核心入口不加载框架。业务项目只需安装所用的框架，React 项目同时安装同主版本的 `react-dom`。各适配器均为可选子路径。下面的例子假定 `labels` 来自 `createHtmlLabels(chart)`，`option` 使用数值系列，并已配置不支持 HTML-in-Canvas 时显示的原生标签。
+
+### Vue 3.3+
+
+```ts
+import { vueLabel } from 'echarts-html-label/vue';
+import Sales from './Sales.vue';
+
+const render = vueLabel(Sales, p => ({ amount: Number(p.value) }));
+await labels.setOption(option, { render, cache: 'auto' });
+```
+
+[Sales.vue](examples/frameworks/Sales.vue) 演示 `defineProps`、计算属性和 scoped CSS。同一批未命中缓存的 Vue 标签共享一个临时应用，通过 Teleport 直接渲染到 Canvas 的 drawable 子元素。
+
+### React 18 和 19
+
+```tsx
+import { reactLabel } from 'echarts-html-label/react';
+import Sales from './Sales';
+
+const render = reactLabel(p => <Sales amount={Number(p.value)} />);
+await labels.setOption(option, { render, cache: 'auto' });
+```
+
+[Sales.tsx](examples/frameworks/Sales.tsx) 在组件内使用 Hook。回调只返回 JSX，不要在回调里直接调用 Hook。每批共用一个 React 根，通过 Portal 写入 drawable 子元素，等待提交后再测量。错误边界按标签隔离渲染异常。
+
+### Svelte 5
+
+```ts
+import { svelteLabel } from 'echarts-html-label/svelte';
+import Sales from './Sales.svelte';
+
+const render = svelteLabel(Sales, p => ({ amount: Number(p.value) }));
+await labels.setOption(option, { render, cache: 'auto' });
+```
+
+[Sales.svelte](examples/frameworks/Sales.svelte) 使用 `$props` 和 `$derived`。每个未命中的模板使用 Svelte 的 `mount` 挂载到对应容器，全批共享一次 `tick`，快照完成后逐个卸载。
+
+### 生命周期与限制
+
+- 适配器接受同步回调，返回 `null` 可保留原生标签。常规标签和 `createViewportLabels` 共用组件快照流程。视口模式可显式将回调参数标注为 `Point`。
+- 先检测原生绘制能力、筛选可见标签、检查缓存，再挂载组件。缺少 `drawElementImage` 时不调用组件工厂，保留 ECharts 原配置。快照只在临时 Canvas 内绘制，图表上没有对应的 DOM 控件。组件规则不能同时使用 `interactive` 或 `layout`，冲突会在 `result.issues` 中报告。
+- 在框架提交 DOM 后，默认等待字体与图片解码，再调用 `drawElementImage`。成功、超时、取消和超出预算时均执行卸载。异步数据请先在业务侧准备好，再提交标签。组件内部发起的网络请求、异步组件和动画没有完成保证。
+- 组件使用独立的临时渲染环境，不继承宿主应用的 React Context、Vue 注入、Svelte context 或图表容器的祖先样式。将主题和语言等依赖作为 props 传入。快照不保留事件处理能力或响应式订阅。
+- 建议将渲染函数定义在更新流程外，配合 `cache: 'auto'` 复用位图。数据变化后使用 `updateData` 或再次 `setOption`。外部依赖变化时更新 `version` 或显式缓存键。手动键需包含框架、组件和渲染输入。普通图表可直接用 `labels.getDataURL()` 导出。
+- [接入示例](examples/frameworks/labels.tsx) 和 [完整的图表逻辑](examples/frameworks/main.ts) 由构建脚本打包。演示页面单独加载三个框架，其他示例不会引入这些运行时。
+
 ## 内置标签模板
 
 [模板与性能](https://susiwen8.github.io/echarts-html-label/benchmark.html) 提供十种模板预览和可直接复制的 TypeScript 示例。模板和大规模散点图控制器都能单独导入。使用浏览器脚本时分别加载 `dist/templates.global.js` 和 `dist/viewport.global.js`，全局变量为 `EChartsLabelTemplates` 和 `EChartsViewportLabels`。

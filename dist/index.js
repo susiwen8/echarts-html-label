@@ -665,6 +665,8 @@ export function createHtmlLabels(chart, options = {}) {
                 if (content === null)
                     continue;
                 const task = createTask(doc, rule, content, key);
+                if (mount && task.component)
+                    throw new TypeError('Component snapshots cannot use interactive or layout');
                 pending.push(task);
                 order.add(task);
                 if (mount)

@@ -1,3 +1,4 @@
+import type { LabelComponent, MountBatch, Mounted } from './component.js';
 import type { LabelIssue, LabelRule } from './index.js';
 
 type DrawContext = CanvasRenderingContext2D & {
@@ -11,6 +12,7 @@ export interface Tile {
 }
 export interface Task {
   box: HTMLElement;
+  component?: LabelComponent;
   key?: string;
   width: number;
   height: number;
@@ -66,6 +68,7 @@ async function waitForAssets(doc: Document, tasks: Task[], signal: AbortSignal, 
   const waiting = new Set<Task>();
   const promises: Promise<void>[] = [];
   for (const task of tasks) {
+    if (task.failure) continue;
     const images = Array.from(task.box.querySelectorAll?.('img') ?? []);
     if (!images.length) continue;
     waiting.add(task);
@@ -105,7 +108,7 @@ async function waitForAssets(doc: Document, tasks: Task[], signal: AbortSignal, 
   }
 }
 
-export function createTask(doc: Document, rule: Pick<LabelRule, "width"|"height">, content: HTMLElement|string, key?: string, pooled?: HTMLElement): Task {
+export function createTask(doc: Document, rule: Pick<LabelRule, "width"|"height">, content: HTMLElement|string|LabelComponent, key?: string, pooled?: HTMLElement): Task {
   const box = pooled ?? doc.createElement('div');
   box.setAttribute('drawable','');
   box.style.cssText = 'position:absolute;top:0;left:0;display:grid;box-sizing:border-box;'
@@ -113,12 +116,49 @@ export function createTask(doc: Document, rule: Pick<LabelRule, "width"|"height"
   if (rule.width) box.style.width = rule.width + 'px';
   if (rule.height) box.style.height = rule.height + 'px';
   if (typeof content === 'string') box.textContent = content;
-  else {
-    if (content.nodeType !== 1 || content.parentNode || content.ownerDocument !== doc)
+  else if ('mountBatch' in content && content.kind==='ehl-snapshot') {
+    return {box,component:content,key,width:rule.width ?? 0,height:rule.height ?? 0};
+  } else {
+    if (!('nodeType' in content) || content.nodeType !== 1 || content.parentNode || content.ownerDocument !== doc)
       throw new TypeError('Return a new detached element from the chart document');
     box.append(content);
   }
   return {box,key,width:rule.width ?? 0,height:rule.height ?? 0};
+}
+
+// Group only cache misses. Mount after the drawable boxes enter the document,
+// before starting font/image waits or taking layout measurements.
+async function mountComponents(tasks:Task[], mounted:Mounted[], signal:AbortSignal, timeout:number) {
+  const groups = new Map<MountBatch,Task[]>();
+  for (const task of tasks) {
+    const mount = task.component?.mountBatch;
+    if (!mount) continue;
+    if (!groups.has(mount)) groups.set(mount,[]);
+    groups.get(mount)!.push(task);
+  }
+  await Promise.all([...groups].map(async ([mount,group])=>{
+    if (signal.aborted) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let abort: (()=>void) | undefined;
+    try {
+      const batch = mount(group.map(task=>({
+        target:task.box, value:task.component!.value,
+        fail(error) { task.failure ??= asError(error); }
+      })),signal);
+      mounted.push(batch);
+      await Promise.race([batch.ready,new Promise<void>((resolve,reject)=>{
+        timer = setTimeout(()=>reject(new Timeout('Component commit timeout')),timeout);
+        abort = resolve;
+        signal.addEventListener('abort',abort,{once:true});
+        if (signal.aborted) resolve();
+      })]);
+    } catch (error) {
+      for (const task of group) task.failure ??= asError(error);
+    } finally {
+      clearTimeout(timer);
+      if (abort) signal.removeEventListener('abort',abort);
+    }
+  }));
 }
 
 export async function rasterize(doc: Document, support: NonNullable<ReturnType<typeof context>>, tasks: Task[],
@@ -133,7 +173,12 @@ export async function rasterize(doc: Document, support: NonNullable<ReturnType<t
     + 'width:1px;height:1px;display:block;margin:0;padding:0;border:0';
   for (const task of tasks) canvas.append(task.box);
   doc.body.append(canvas);
+  const mounted:Mounted[] = [];
   try {
+    if (tasks.some(task=>task.component)) {
+      await mountComponents(tasks,mounted,signal,timeout);
+      if (signal.aborted) return;
+    }
     if (wait && (doc.fonts || tasks.some(t => t.box.querySelector?.('img')))) {
       await waitForAssets(doc,tasks,signal,timeout);
     }
@@ -173,6 +218,7 @@ export async function rasterize(doc: Document, support: NonNullable<ReturnType<t
     canvas.style.height = Math.ceil(maxH/ratio)+'px';
     await paint(canvas,signal,timeout,() => {
       for (const {task,w,h} of sizes) {
+        if (task.failure) continue;
         try {
           ctx.clearRect(0,0,w,h);
           ctx.drawElementImage(task.box,0,0,w,h);
@@ -193,6 +239,8 @@ export async function rasterize(doc: Document, support: NonNullable<ReturnType<t
   } catch (error) {
     for (const task of tasks) task.failure ??= asError(error);
   } finally {
+    // Always let the frameworks detach effects and listeners before recycling boxes.
+    if (mounted.length) await Promise.allSettled(mounted.map(async batch=>batch.dispose()));
     canvas.remove();
     canvas.width = canvas.height = 0;
   }

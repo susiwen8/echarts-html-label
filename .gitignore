@@ -5,3 +5,6 @@ _site/
 examples/source-files.js
 examples/demo.js
 examples/benchmark.js
+examples/frameworks.js
+examples/framework-sources.js
+test/frameworks.js

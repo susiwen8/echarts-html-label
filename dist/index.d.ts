@@ -1,3 +1,5 @@
+import type { LabelComponent } from './component.js';
+export type { LabelComponent } from './component.js';
 export interface LayoutOptions {
     /** Distances in CSS pixels. */
     gap?: number;
@@ -44,7 +46,8 @@ export interface LabelParams {
     /** Values grouped by encode role, including x, y, itemName and tooltip. */
     readonly encoded: Readonly<Record<string, readonly unknown[]>>;
 }
-export type LabelRenderer = (params: LabelParams) => HTMLElement | string | null;
+export type LabelContent = HTMLElement | string | LabelComponent | null;
+export type LabelRenderer = (params: LabelParams) => LabelContent;
 export interface LabelRule {
     target?: LabelTarget;
     /** Read numeric ticks from the chart after its initial layout and on zoom. */

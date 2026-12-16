@@ -250,3 +250,21 @@ h2 { font-size: 18px; font-weight: 650 }
 @media (max-width: 420px) {
   .bench header nav a:first-child { display: flex }
 }
+
+#frameworks a { padding: 20px 2px 17px; border-bottom: 3px solid transparent }
+#frameworks [aria-current] { color: var(--accent); border-color: currentColor }
+#frameworks [href="#vue"][aria-current] { color: #08745b }
+#frameworks [href="#react"][aria-current] { color: #086eaa }
+#frameworks [href="#svelte"][aria-current] { color: #bd4607 }
+.framework-demo .source-head, .framework-demo .source-head div { flex-wrap: wrap }
+@media (max-width: 720px) {
+  header nav a[href*="github.com"] { display: none }
+  .framework-demo header nav a:first-child { display: flex }
+  #frameworks { gap: 12px }
+  .framework-demo .toolbar { padding-inline: 12px }
+}
+@media (max-width: 380px) {
+  header .brand { font-size: 13px }
+  header nav { gap: 6px }
+  #frameworks { font-size: 12px; gap: 6px }
+}
