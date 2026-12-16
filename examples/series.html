@@ -1,59 +1,9 @@
 <!doctype html>
 <html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>系列图表 · ECharts HTML Label</title>
-  <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="demo.css">
-  <link rel="stylesheet" href="series.css">
-  <script defer src="../node_modules/echarts/dist/echarts.min.js"></script>
-  <script defer src="../dist/echarts-html-label.global.js"></script>
-  <script defer src="series.js"></script>
-  <script defer src="series-sources.js"></script>
-  <script defer src="source-viewer.js"></script>
-</head>
-<body class="series-demo">
-<header><div class="wrap row">
-  <a class="brand" href="index.html"><img src="icon.svg" width="34" height="34" alt="">ECharts HTML Label</a>
-  <nav><a href="index.html">返回首页</a><a href="frameworks.html">框架组件</a></nav>
-</div></header>
-<main class="wrap">
-  <div class="intro row">
-    <div><h1>系列图表</h1><p>在同一张图上切换 HTML 快照和原生文字，查看对应的 TypeScript 配置。</p></div>
-    <div class="actions">
-      <button id="toggleSource" aria-controls="sourcePanel" aria-expanded="false"><span>查看示例源码</span></button>
-      <button class="primary" id="save" disabled>导出 PNG <small>2×</small></button>
-    </div>
-  </div>
-  <section class="catalog">
-    <nav id="examples" aria-label="选择图表"></nav>
-    <div class="stage">
-      <div class="toolbar row">
-        <div><h2 id="title"></h2><p id="unit"></p></div>
-        <div class="modes" role="group" aria-label="渲染方式">
-          <button id="cssMode" aria-pressed="true">HTML-in-Canvas</button>
-          <button id="richMode" aria-pressed="false">原生文字</button>
-        </div>
-      </div>
-      <div id="chart" style="position:relative" role="img"></div>
-      <div class="metrics row"><div><span id="status" role="status"></span><span id="stats"></span></div>
-        <button id="again">重复渲染</button>
-      </div>
-    </div>
-  </section>
-  <p id="notice" role="status"></p>
-  <section id="sourcePanel" aria-label="示例源码" hidden>
-    <div class="row source-head">
-      <div role="group" aria-label="源码文件">
-        <button data-file="series.ts" aria-pressed="true">series.ts</button>
-        <button data-file="series.css" aria-pressed="false">series.css</button>
-        <button id="chartSource">当前配置</button>
-      </div>
-      <button id="copySource"><span role="status">复制源码</span></button>
-    </div>
-    <pre tabindex="0" aria-label="源码内容"><code id="sourceCode"></code></pre>
-  </section>
-</main>
-</body>
+<meta charset="utf-8">
+<title>HTML 标签示例</title>
+<script>
+  location.replace('index.html' + location.search + (location.hash || '#graph'));
+</script>
+<a href="index.html#graph">打开 HTML 标签示例</a>
 </html>

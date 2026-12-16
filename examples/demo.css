@@ -43,8 +43,6 @@ section {
 }
 .toolbar, .caption, .metrics { padding: 0 28px }
 .toolbar { border-bottom: 1px solid var(--line) }
-#examples a { padding: 21px 3px 18px; border-bottom: 3px solid transparent; font-size: 15px }
-#examples a[aria-current] { color: var(--accent); border-color: currentColor }
 .modes { padding: 4px; border-radius: 10px; background: #f2f3f9; gap: 2px }
 .modes button { background: none; padding: 5px 14px; border: 0; font-size: 13px; border-radius: 7px }
 .modes [aria-pressed=true] { color: var(--accent); background: white; box-shadow: 0 1px 4px #20255b24 }
@@ -86,8 +84,6 @@ h2 { font-size: 18px; font-weight: 650 }
   h1 { font-size: 26px }
   .toolbar, .caption, .metrics { padding-inline: 15px }
   .toolbar { align-items: center; padding-bottom: 12px; gap: 12px }
-  #examples { justify-content: space-around; width: 100%; gap: 4px }
-  #examples a { font-size: 14px; padding-block: 14px 10px }
   .metrics div { align-items: flex-start; flex-direction: column; gap: 3px }
   .caption { flex-wrap: wrap; margin-top: 18px; gap: 0 8px }
   h2 { font-size: 16px }
@@ -174,12 +170,7 @@ h2 { font-size: 18px; font-weight: 650 }
 .component-label.markPoint, .component-label.markLine { padding: 3px 9px; border-radius: 7px; font-variant-numeric: tabular-nums }
 .component-label.markPoint { color: #fff; background: #514ad5 }
 .component-label.markLine { color: #007459; background: #dcf8ee }
-@media (max-width: 870px) {
-  #examples { gap: 8px }
-  #examples a { gap: 4px }
-}
 @media (max-width: 540px) {
-  #examples svg { display: none }
   .component-label.xAxis { flex-direction: column; font-size: 10px; line-height: 14px; gap: 3px }
 }
 
@@ -196,13 +187,7 @@ h2 { font-size: 18px; font-weight: 650 }
 .live-card:focus-within { border-color: var(--channel) }
 .tick-badge { display: block; padding: 2px 6px; font: 600 11px/16px system-ui; background: #eef1f9; color: #4c5871; border-radius: 5px }
 #detail { margin: 10px 28px 0; padding: 10px 14px; border-radius: 8px; color: #45438c; background: #f1f1ff }
-@media (max-width: 960px) {
-  #examples { gap: 10px }
-  #examples svg { display: none }
-}
 @media (max-width: 720px) {
-  #examples { gap: 2px }
-  #examples a { padding-inline: 1px; font-size: 13px }
   #detail { font-size: 12px; margin-inline: 14px }
   .live-card { font-size: 11px; padding: 3px 3px 3px 5px; gap: 4px }
   .live-card button { padding: 3px 5px }
@@ -273,4 +258,65 @@ h2 { font-size: 18px; font-weight: 650 }
 @media (max-width: 580px) {
   .framework-demo .toolbar { justify-content: center; padding-bottom: 10px }
   .framework-demo .modes button { padding: 4px 10px }
+}
+
+/* Unified example browser */
+#change[hidden] { display: none }
+.catalog { display:grid; grid-template-columns:216px minmax(0,1fr) }
+.catalog .stage { display:flex; flex-direction:column; min-width:0 }
+.catalog .toolbar { padding-block:18px; flex-wrap:wrap }
+.catalog #chart { flex:1 0 auto; height:clamp(405px,48vh,510px) }
+#examples {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-content:start;
+  gap:4px; padding:14px; background:#fafbff; border-right:1px solid var(--line)
+}
+#examples span {
+  grid-column:1/-1; color:#707b95; font-size:12px; font-weight:600;
+  letter-spacing:.07em; padding:12px 10px 3px
+}
+#examples span:first-child { padding-top:3px }
+#examples a { font-size:14px; padding:6px 10px; border-radius:7px }
+#examples a:hover { background:#f0f2fb }
+#examples a[aria-current] { background:#e8e9ff; color:#483ed1; font-weight:650 }
+@media (max-width:960px) {
+  .catalog { display:block }
+  #examples {
+    grid-template-columns:repeat(5,minmax(0,1fr)); padding:10px; gap:4px;
+    border-right:0; border-bottom:1px solid var(--line)
+  }
+  #examples a { justify-content:center; padding:6px 0; font-size:13px }
+  #examples span { display:none }
+}
+@media (max-width:720px) {
+  .catalog .toolbar { padding-block:12px; flex-direction:row; align-items:center }
+  .catalog #chart { height:390px }
+  #examples { padding:7px 4px; gap:2px }
+  #examples a { font-size:12px }
+}
+@media (max-width:355px) {
+  #examples { grid-template-columns:repeat(4,minmax(0,1fr)) }
+}
+.ehl-tag,.ehl-person,.ehl-day {
+  display:flex; align-items:center; gap:7px; color:#19243d;
+  font:600 12px/1.3 system-ui,sans-serif; white-space:nowrap;
+  font-variant-numeric:tabular-nums; background:#fff;
+}
+.ehl-tag { padding:4px 8px; border-radius:7px; border:1px solid #dce3f0 }
+.ehl-tag strong { color:#5048de }
+.ehl-person { border:1px solid #dce3f0; border-radius:12px; padding:10px; gap:10px; min-width:124px }
+.ehl-person i { width:32px; height:32px; display:grid; place-items:center; color:white; border-radius:50%; font:700 15px system-ui }
+.ehl-person span { display:grid; gap:3px; font-size:14px }
+.ehl-person em { font:500 11px system-ui; color:#566582 }
+.ehl-day { flex-direction:column; gap:3px; background:transparent; font-size:11px }
+.ehl-day i { display:grid; place-items:center; width:32px; height:32px; border-radius:50%; font-style:normal }
+.ehl-day b { background:#fff; border-radius:50%; line-height:25px; width:25px; text-align:center }
+.ehl-tag.reading { font-size:22px; padding:8px 16px; border-radius:12px }
+.ehl-tag.compact { font-size:10px; padding:2px 4px; gap:3px }
+@media (max-width:650px) {
+  .ehl-person { padding:6px; min-width:82px; gap:5px }
+  .ehl-person i { width:22px; height:22px; font-size:12px }
+  .ehl-person span { font-size:12px }
+  .ehl-person em { font-size:10px }
+  .ehl-tag { font-size:11px; gap:4px; padding:3px 5px }
+  .ehl-day { font-size:10px }
 }

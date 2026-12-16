@@ -1,5 +1,5 @@
 import type { EChartsOption } from 'echarts';
-import type { Chart, LabelRenderer, LabelRule, LabelState, Result } from './index.js';
+import type { Chart, LabelParams, LabelRenderer, LabelRule, LabelState, Result } from './index.js';
 export interface HtmlLabelFields {
     renderMode?: 'html' | 'native';
     htmlFormatter?: LabelRenderer;
@@ -10,18 +10,33 @@ export interface HtmlLabelFields {
     htmlHeight?: number;
     htmlPlaceholder?: 'native' | 'hidden' | 'previous';
 }
-declare const labelTypes: readonly ['bar','line','scatter','pie','graph','tree','sankey','heatmap',
-  'funnel','sunburst','chord','lines','treemap','map','effectScatter','pictorialBar','radar'];
-type NativeSeries = Exclude<NonNullable<EChartsOption['series']>,unknown[]>;
-type Supported = Extract<NativeSeries,{type?:typeof labelTypes[number]}>;
-type Gauge = Extract<NativeSeries,{type?:'gauge'}>;
-type State = Exclude<LabelState,'normal'>;
-type WithLabels<S> = S extends Gauge ? S & {title?:HtmlLabelFields;detail?:HtmlLabelFields}
-  : S extends Supported ? S & {label?:HtmlLabelFields}
-    & (S extends {type?:'treemap'} ? {upperLabel?:HtmlLabelFields} : {})
-    & { [K in State]?: {label?:HtmlLabelFields}
-      & (S extends {type?:'treemap'} ? {upperLabel?:HtmlLabelFields} : {}) }
-  : S;
+declare const labelTypes: readonly ["bar", "line", "scatter", "pie", "graph", "tree", "sankey", "heatmap", "funnel", "sunburst", "chord", "lines", "treemap", "map", "effectScatter", "pictorialBar", "radar"];
+type NativeSeries = Exclude<NonNullable<EChartsOption['series']>, unknown[]>;
+type Supported = Extract<NativeSeries, {
+    type?: typeof labelTypes[number];
+}>;
+type Gauge = Extract<NativeSeries, {
+    type?: 'gauge';
+}>;
+type State = Exclude<LabelState, 'normal'>;
+type WithLabels<S> = S extends Gauge ? S & {
+    title?: HtmlLabelFields;
+    detail?: HtmlLabelFields;
+} : S extends Supported ? S & {
+    label?: HtmlLabelFields;
+} & (S extends {
+    type?: 'treemap';
+} ? {
+    upperLabel?: HtmlLabelFields;
+} : {}) & {
+    [K in State]?: {
+        label?: HtmlLabelFields;
+    } & (S extends {
+        type?: 'treemap';
+    } ? {
+        upperLabel?: HtmlLabelFields;
+    } : {});
+} : S;
 type Series = WithLabels<NativeSeries>;
 export type HtmlEChartsOption = Omit<EChartsOption, 'series'> & {
     series?: Series | Series[];
@@ -48,15 +63,19 @@ interface Text {
     };
 }
 interface Host {
-  type?:string;
-  __dimIdx?:number;
-  traverse?(cb:(child:Host)=>void):void;
+    type?: string;
+    __dimIdx?: number;
+    traverse?(cb: (child: Host) => void): void;
     getTextContent?(): Text | null;
     getSymbolPath?(): Host;
 }
 interface Data {
-  tree?:{root?:{dataIndex:number}};
-  getItemLayout?(i:number):unknown;
+    tree?: {
+        root?: {
+            dataIndex: number;
+        };
+    };
+    getItemLayout?(i: number): unknown;
     count(): number;
     getItemGraphicEl(i: number): Host | undefined;
     getItemModel(i: number): {
@@ -66,7 +85,7 @@ interface Data {
     get(dim: string, i: number): unknown;
 }
 type Role = NonNullable<LabelParams['labelRole']>;
-type Slots = Partial<Record<Role,Label>>;
+type Slots = Partial<Record<Role, Label>>;
 type Label = HtmlLabelFields & {
     show?: boolean;
     formatter?: unknown;
@@ -77,9 +96,9 @@ interface Model {
         large?: boolean;
         progressiveRender?: boolean;
     };
-    option:Slots & Partial<Record<State,Slots>>;
-  isAnimationEnabled?():boolean;
-  getData(): Data;
+    option: Slots & Partial<Record<State, Slots>>;
+    isAnimationEnabled?(): boolean;
+    getData(): Data;
     getDataParams(i: number): Record<string, any>;
 }
 interface Api {

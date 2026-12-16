@@ -1,21 +1,22 @@
 import { createEngine, tileFor, tokenStyle } from './engine.js';
+const labelTypes = ['bar', 'line', 'scatter', 'pie', 'graph', 'tree', 'sankey', 'heatmap',
+    'funnel', 'sunburst', 'chord', 'lines', 'treemap', 'map', 'effectScatter', 'pictorialBar', 'radar'];
 /** A typed label usable inside a standard EChartsOption. */
 export function htmlLabel(config) {
     return { show: true, ...config, renderMode: 'html' };
 }
 const states = ['emphasis', 'select', 'blur'];
-const supported = new Set(['bar','line','scatter','pie','graph','tree','sankey','heatmap',
-  'funnel','sunburst','chord','lines','treemap','map','effectScatter','pictorialBar','radar']);
+const supported = new Set(labelTypes);
 function enabled(label) {
-  return label?.renderMode==='html' && typeof label.htmlFormatter==='function';
+    return label?.renderMode === 'html' && typeof label.htmlFormatter === 'function';
 }
 function optedIn(series) {
-  const o = series.option;
-  if (series.subType==='gauge') return enabled(o.title) || enabled(o.detail);
-  return supported.has(series.subType) && (enabled(o.label)
-    || (series.subType==='treemap' && enabled(o.upperLabel)));
+    const o = series.option;
+    if (series.subType === 'gauge')
+        return enabled(o.title) || enabled(o.detail);
+    return supported.has(series.subType) && (enabled(o.label)
+        || (series.subType === 'treemap' && enabled(o.upperLabel)));
 }
-
 function paramsFor(series, data, index) {
     const p = series.getDataParams(index);
     const encoded = Object.create(null);
@@ -35,98 +36,105 @@ function paramsFor(series, data, index) {
         name: String(p.name ?? ''), dataIndex: p.dataIndex, data: p.data, value: p.value,
         state: 'normal', dimensionNames: p.dimensionNames ?? [], encoded };
 }
-// Gauge text is separate from its pointer. Keep the ECharts 6 view fields
-// and radar symbol metadata isolated here, and skip missing hosts safely.
-
-
-
-
-
-function hosts(series,api,data) {
-  const type = series.subType;
-  if (type==='gauge') {
-    const view = (api).getViewOfSeriesModel?.(series);
-    return (i,emit)=>{
-      const title = view?._titleEls?.[i];
-      const detail = view?._detailEls?.[i];
-      if (title) emit(title,'title',()=>view?._titleEls?.[i]===title);
-      // Native value tweens rewrite text on every frame.
-      if (detail && !(series.isAnimationEnabled?.() && data.getItemModel(i).get(['detail','valueAnimation']))) {
-        emit(detail,'detail',()=>view?._detailEls?.[i]===detail);
-      }
-    };
-  }
-  const axes = type==='radar'
-    ? (series).coordinateSystem?.getIndicatorAxes?.() : undefined;
-  return (i,emit)=>{
-    // ECharts adds a synthetic parent above the user's top-level regions.
-    if (type==='treemap' && data.tree?.root?.dataIndex===i) return;
-    const root = data.getItemGraphicEl(i);
-    if (!root) return;
-    function visit(host) {
-      const text = host.getTextContent?.();
-      if (!text) return;
-      const current = ()=>data.getItemGraphicEl(i)===root && host.getTextContent?.()===text;
-      if (type==='radar') {
-        const dim = host.__dimIdx;
-        if (dim===undefined || !Number.isInteger(dim)) return;
-        emit(text,'label',current,{dimensionIndex:dim,indicatorName:axes?.[dim]?.name,
-          dimensionValue:data.get(data.getDimension(dim),i)});
-      } else if (type==='treemap') {
-        const upper = host===root;
-        const layout = data.getItemLayout?.(i);
-        const inset = (layout?.borderWidth ?? 0)*2;
-        emit(text,upper?'upperLabel':'label',current,layout ? {
-          availableWidth:Math.max(0,layout.width-inset),
-          availableHeight:Math.max(0,upper ? layout.upperLabelHeight : layout.height-inset)
-        } : undefined);
-      } else emit(text,'label',current);
-    }
-    if (type==='radar' || type==='map' || type==='effectScatter' || type==='pictorialBar' || type==='treemap') {
-      visit(root);
-      root.traverse?.(child=>{ if (child!==root) visit(child); });
-    } else visit(root.getTextContent?.() ? root : root.getSymbolPath?.() ?? root);
-  };
-}
-
-function collect(series,api,items,targets) {
-  const option = series.option;
-  const data = series.getData();
-  const find = hosts(series,api,data);
-  const seen = new Set();
-  for (let i=0;i<data.count();i++) {
-    let row;
-    find(i,(text,role,current,extra)=>{
-      const label = option[role];
-      if (!enabled(label) || seen.has(text) || !data.getItemModel(i).get([role,'show'])) return;
-      seen.add(text);
-      if (!row) row = paramsFor(series,data,i);
-      const params = {...row,labelRole:role,...extra};
-      const item = {text,current,targets:{},nativeStates:new Set(),placeholder:label.htmlPlaceholder};
-      const add = (state, config, render) => {
-        const rule = {
-          render,states:state==='normal' ? undefined : {[state]:render},
-          width:config.htmlWidth,height:config.htmlHeight,
-          cache:config.htmlCache,key:config.htmlKey,version:config.htmlVersion
+function hosts(series, api, data) {
+    const type = series.subType;
+    if (type === 'gauge') {
+        const view = api.getViewOfSeriesModel?.(series);
+        return (i, emit) => {
+            const title = view?._titleEls?.[i];
+            const detail = view?._detailEls?.[i];
+            if (title)
+                emit(title, 'title', () => view?._titleEls?.[i] === title);
+            // Native value tweens rewrite text on every frame.
+            if (detail && !(series.isAnimationEnabled?.() && data.getItemModel(i).get(['detail', 'valueAnimation']))) {
+                emit(detail, 'detail', () => view?._detailEls?.[i] === detail);
+            }
         };
-        const target = {params:state==='normal' ? params : {...params,state},rule,priority:0};
-        item.targets[state] = target;
-        targets.push(target);
-      };
-      add('normal',label,label.htmlFormatter);
-      for (const state of states) {
-        const override = option[state]?.[role];
-        if (!override) continue;
-        if (override.renderMode==='native' || override.show===false) item.nativeStates.add(state);
-        else if (typeof override.htmlFormatter==='function') {
-          add(state,{...label,...override},override.htmlFormatter);
-        } else if (override.formatter!=null) item.nativeStates.add(state);
-      }
-      items.push(item);
-    });
-  }
+    }
+    const axes = type === 'radar'
+        ? series.coordinateSystem?.getIndicatorAxes?.() : undefined;
+    return (i, emit) => {
+        // ECharts adds a synthetic parent above the user's top-level regions.
+        if (type === 'treemap' && data.tree?.root?.dataIndex === i)
+            return;
+        const root = data.getItemGraphicEl(i);
+        if (!root)
+            return;
+        function visit(host) {
+            const text = host.getTextContent?.();
+            if (!text)
+                return;
+            const current = () => data.getItemGraphicEl(i) === root && host.getTextContent?.() === text;
+            if (type === 'radar') {
+                const dim = host.__dimIdx;
+                if (dim === undefined || !Number.isInteger(dim))
+                    return;
+                emit(text, 'label', current, { dimensionIndex: dim, indicatorName: axes?.[dim]?.name,
+                    dimensionValue: data.get(data.getDimension(dim), i) });
+            }
+            else if (type === 'treemap') {
+                const upper = host === root;
+                const layout = data.getItemLayout?.(i);
+                const inset = (layout?.borderWidth ?? 0) * 2;
+                emit(text, upper ? 'upperLabel' : 'label', current, layout ? {
+                    availableWidth: Math.max(0, layout.width - inset),
+                    availableHeight: Math.max(0, upper ? layout.upperLabelHeight : layout.height - inset)
+                } : undefined);
+            }
+            else
+                emit(text, 'label', current);
+        }
+        if (type === 'radar' || type === 'map' || type === 'effectScatter' || type === 'pictorialBar' || type === 'treemap') {
+            visit(root);
+            root.traverse?.(child => { if (child !== root)
+                visit(child); });
+        }
+        else
+            visit(root.getTextContent?.() ? root : root.getSymbolPath?.() ?? root);
+    };
 }
-
+function collect(series, api, items, targets) {
+    const option = series.option;
+    const data = series.getData();
+    const find = hosts(series, api, data);
+    const seen = new Set();
+    for (let i = 0; i < data.count(); i++) {
+        let row;
+        find(i, (text, role, current, extra) => {
+            const label = option[role];
+            if (!enabled(label) || seen.has(text) || !data.getItemModel(i).get([role, 'show']))
+                return;
+            seen.add(text);
+            row ?? (row = paramsFor(series, data, i));
+            const params = { ...row, labelRole: role, ...extra };
+            const item = { text, current, targets: {}, nativeStates: new Set(), placeholder: label.htmlPlaceholder };
+            const add = (state, config, render) => {
+                const rule = {
+                    render, states: state === 'normal' ? undefined : { [state]: render },
+                    width: config.htmlWidth, height: config.htmlHeight,
+                    cache: config.htmlCache, key: config.htmlKey, version: config.htmlVersion
+                };
+                const target = { params: state === 'normal' ? params : { ...params, state }, rule, priority: 0 };
+                item.targets[state] = target;
+                targets.push(target);
+            };
+            add('normal', label, label.htmlFormatter);
+            for (const state of states) {
+                const override = option[state]?.[role];
+                if (!override)
+                    continue;
+                if (override.renderMode === 'native' || override.show === false)
+                    item.nativeStates.add(state);
+                else if (typeof override.htmlFormatter === 'function') {
+                    add(state, { ...label, ...override }, override.htmlFormatter);
+                }
+                else if (override.formatter != null)
+                    item.nativeStates.add(state);
+            }
+            items.push(item);
+        });
+    }
+}
 function decorated(style, tile) {
     if (!tile)
         return { ...style, text: '', opacity: 0 };
@@ -197,7 +205,8 @@ function update(model, api) {
     model.eachSeries(s => {
         if (s.pipelineContext?.large || s.pipelineContext?.progressiveRender)
             return;
-        if (optedIn(s)) series.push(s);
+        if (optedIn(s))
+            series.push(s);
     });
     if (!series.length || api.isSSR?.()) {
         sessions.delete(zr);
@@ -228,7 +237,7 @@ function update(model, api) {
         const batch = await owner.engine.render(() => {
             const targets = [];
             for (const s of series)
-                collect(s,api,items,targets);
+                collect(s, api, items, targets);
             for (const item of items) {
                 if (item.placeholder === 'hidden')
                     placeholders.push(patch(item, {}, true));

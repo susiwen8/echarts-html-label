@@ -2,9 +2,9 @@
 
 为 Apache ECharts 6 的 Canvas 图表添加 CSS 排版的系列与组件标签。独立 TypeScript 包，提供 ESM、CommonJS、浏览器全局变量及类型声明。除宿主 ECharts 外无运行时依赖。当前为 0.1.0 预览版，未发布到 npm。
 
-[15 种系列标签示例](https://susiwen8.github.io/echarts-html-label/series.html) · [在线示例](https://susiwen8.github.io/echarts-html-label/) · [交互图](https://susiwen8.github.io/echarts-html-label/#interactive) · [柱状图](https://susiwen8.github.io/echarts-html-label/#bar) · [环形图](https://susiwen8.github.io/echarts-html-label/#pie) · [散点图](https://susiwen8.github.io/echarts-html-label/#scatter) · [组合图](https://susiwen8.github.io/echarts-html-label/#components)
+[全部 20 个在线示例](https://susiwen8.github.io/echarts-html-label/) · [交互图](https://susiwen8.github.io/echarts-html-label/#interactive) · [柱状图](https://susiwen8.github.io/echarts-html-label/#bar) · [环形图](https://susiwen8.github.io/echarts-html-label/#pie) · [散点图](https://susiwen8.github.io/echarts-html-label/#scatter) · [组合图](https://susiwen8.github.io/echarts-html-label/#components)
 
-点击「查看示例源码」默认显示 TypeScript 源码 `demo.ts`，也可以查看和复制编译后的 `demo.js` 和样式 `demo.css`。切换图表时，TS 和 JS 面板会定位到相应的配置。
+在同一页中切换 20 个示例，地址栏中的图表名可用于分享。点击「查看示例源码」默认显示 TypeScript 源码 `demo.ts`，也可以查看和复制编译后的 `demo.js` 和样式 `demo.css`。切换图表时，TS 和 JS 面板会定位到相应的配置。
 
 柱状图使用 `dataset` 和命名维度。点击「更新首项」可观察四种状态的增量绘制，悬停和点击柱子可切换状态。示例支持更新模拟数据、对比 HTML-in-Canvas 与原生 rich 标签、重复渲染查看缓存复用，以及导出 3× PNG。浏览器不支持 HTML-in-Canvas 时自动使用原生 rich 标签。
 
@@ -79,13 +79,13 @@ if (result.mode !== 'cancelled') {
 
 ### 支持的系列与标签位置
 
-[系列图表](https://susiwen8.github.io/echarts-html-label/series.html) 可切换原生文字、查看 TypeScript 和 CSS、重复绘制和导出 PNG。
+[示例首页](https://susiwen8.github.io/echarts-html-label/#graph) 可切换原生文字、查看 TypeScript 和 CSS、重复绘制和导出 PNG。
 
 | 系列或场景 | 配置入口 | 数据说明 |
 | --- | --- | --- |
 | bar、pie、scatter、line | label | 折线需要可见的 symbol。 |
-| [graph](https://susiwen8.github.io/echarts-html-label/series.html#graph)、tree、[sankey](https://susiwen8.github.io/echarts-html-label/series.html#sankey)、chord | label | 节点标签，连线的 edgeLabel 保持原生。 |
-| heatmap、[日历热力图](https://susiwen8.github.io/echarts-html-label/series.html#calendar) | label | 直角坐标与 calendar 的每个单元格使用当前数据项。无独立标签的地理热力图不适用。 |
+| [graph](https://susiwen8.github.io/echarts-html-label/#graph)、tree、[sankey](https://susiwen8.github.io/echarts-html-label/#sankey)、chord | label | 节点标签，连线的 edgeLabel 保持原生。 |
+| heatmap、[日历热力图](https://susiwen8.github.io/echarts-html-label/#calendar) | label | 直角坐标与 calendar 的每个单元格使用当前数据项。无独立标签的地理热力图不适用。 |
 | funnel、sunburst、lines | label | 漏斗块、扇区、路径各自的标签。 |
 | treemap | label、upperLabel | 分别配置叶节点和父区域，跳过虚拟根节点。可按 availableWidth 和 availableHeight 调整卡片内容，过小可返回 null。 |
 | map、effectScatter、pictorialBar | label | 从区域或图形组中找到原生标签。地图示例使用虚构 GeoJSON 分区。 |

@@ -35,9 +35,16 @@
     code.parentElement.scrollLeft = 0;
   }
 
+  function isSeries() {
+    return !!document.querySelector('#examples [aria-current][data-series]');
+  }
+
   function showChart() {
-    if (file==='series.css') {
-      locate(location.hash==='#calendar' ? '.ehl-day {' : '.ehl-tag,.ehl-person');
+    if (file === 'demo.css') {
+      const markers = { graph: '.ehl-person {', calendar: '.ehl-day {',
+        components: '.component-label {', interactive: '.live-card {' };
+      const marker = markers[location.hash.slice(1)];
+      locate(marker || (isSeries() ? '.ehl-tag {' : '.tile {'));
       return;
     }
     if (!chartButton) {
@@ -68,8 +75,7 @@
       if (index < lines.length - 1) fragment.append('\n');
     });
     code.replaceChildren(fragment);
-    if (file !== 'demo.css') showChart();
-    else locate('.tile {');
+    showChart();
   }
 
   toggle.onclick = () => {
@@ -84,14 +90,16 @@
     button.onclick = () => showFile(button.dataset.file);
   }
   if (chartButton) chartButton.onclick = showChart;
-  if (shortcuts) document.getElementById('tileSource').onclick = () => locate(file.startsWith('benchmark.') ? 'const templates' : location.hash === '#interactive' ? 'const liveCard'
+  if (shortcuts) document.getElementById('tileSource').onclick = () => locate(file.startsWith('benchmark.') ? 'const templates'
+    : location.hash === '#graph' ? 'function person(' : location.hash === '#calendar' ? 'function day('
+    : isSeries() ? 'function render(' : location.hash === '#interactive' ? 'const liveCard'
     : location.hash === '#components' ? 'const componentRenderer' : 'function tile(');
-  if (shortcuts) document.getElementById('setupSource').onclick = () => locate('const rule');
+  if (shortcuts) document.getElementById('setupSource').onclick = () => locate(isSeries() ? 'const defaults = htmlLabel' : 'const rule');
   for (const mode of document.querySelectorAll('.framework-demo .modes button')) {
     mode.addEventListener('click',()=>{ if (!panel.hidden) showFile('main.ts'); });
   }
   window.addEventListener('hashchange', () => {
-    if (!panel.hidden && file !== 'demo.css') showChart();
+    if (!panel.hidden) showChart();
   });
   copy.onclick = async () => {
     const name = file;

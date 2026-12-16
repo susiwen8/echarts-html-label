@@ -119,28 +119,52 @@ async function checkDemo(browser) {
     assert.match(await page.locator('#sourceCode .current').textContent(), /htmlFormatter/);
     console.log('PASS framework demo, API switch, single edit and TSX source');
 
-    await page.goto(pathToFileURL(path.join(__dirname,'../examples/series.html')).href);
-    await page.waitForSelector('#examples a[aria-current]');
+    const legacy=pathToFileURL(path.join(__dirname,'../examples/series.html'));
+    legacy.hash='calendar';
+    await page.goto(legacy.href,{waitUntil:'commit'});
+    await page.waitForURL('**/index.html#calendar');
+    await page.waitForSelector('#examples [aria-current][href="#calendar"]');
+    await page.evaluate(()=>window.initialRender);
+    assert.match(await stats.textContent(), /新绘制 28/);
     const ids=await page.locator('#examples a').evaluateAll(links=>links.map(link=>link.hash));
-    assert.equal(ids.length,15);
+    assert.equal(new Set(ids).size,20);
+    assert.equal(await page.locator('a[href*="series.html"]').count(),0);
+    const instance=await page.evaluateHandle(()=>echarts.getInstanceByDom(document.getElementById('chart')));
     for (const id of ids) {
-      if (id!=='#graph') await page.locator('#examples a[href="'+id+'"]').click();
+      await page.locator('#examples a[href="'+id+'"]').click();
       await page.waitForFunction(hash=>document.querySelector('#examples [aria-current]')?.hash===hash
         && !document.getElementById('save').disabled,id);
-      const info=await page.evaluate(()=>[
+      const info=await page.evaluate(chart=>[
         document.getElementById('status').dataset.mode,document.getElementById('notice').textContent,
-        document.documentElement.scrollWidth<=innerWidth,document.querySelectorAll('[data-ehl-layer]').length
-      ]);
-      assert.deepEqual(info,['html','',true,0],id+' '+JSON.stringify(info));
-      console.log('PASS gallery',id,await page.locator('#stats').textContent());
+        document.documentElement.scrollWidth<=innerWidth,!!document.querySelector('[data-ehl-layer]'),
+        chart===echarts.getInstanceByDom(document.getElementById('chart'))
+      ],instance);
+      assert.deepEqual(info,['html','',true,id==='#interactive',true],id+' '+JSON.stringify(info));
+      console.log('PASS gallery',id,await stats.textContent());
     }
     await page.locator('#toggleSource').click();
-    assert.match(await page.locator('#sourceCode .current').textContent(),/象形柱图配置/);
+    const line=page.locator('#sourceCode .current');
+    assert.match(await line.textContent(),/象形柱图配置/);
     await page.locator('#richMode').click();
     await page.waitForSelector('#status[data-mode=native]');
+    await page.locator('#examples a[href="#bar"]').click();
+    await page.waitForFunction(()=>document.getElementById('patch').disabled===false
+      && document.querySelector('#status').dataset.mode==='native');
+    assert.match(await line.textContent(),/柱状图配置/);
     await page.locator('#cssMode').click();
     await page.waitForSelector('#status[data-mode=html]');
-    console.log('PASS series gallery, native toggle, TypeScript source and mobile width');
+    await page.locator('#patch').click();
+    await page.waitForFunction(()=>document.querySelector('#stats').textContent.includes('复用 16'));
+    await page.locator('#examples a[href="#graph"]').click();
+    await page.waitForFunction(()=>document.querySelector('#stats').textContent.includes('新绘制 6'));
+    assert.match(await line.textContent(),/关系图配置/);
+    await page.locator('#tileSource').click();
+    assert.match(await line.textContent(),/function person/);
+    assert.ok(await page.locator('#change').isHidden());
+    const download=page.waitForEvent('download');
+    await page.locator('#save').click();
+    assert.equal((await download).suggestedFilename(),'echarts-graph-html-3x.png');
+    console.log('PASS unified gallery, old links, source, rendering modes, PNG and mobile width');
   } finally {
     await page.close();
   }

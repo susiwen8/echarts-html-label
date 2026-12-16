@@ -36,6 +36,3 @@ writeFileSync('examples/source-files.js', 'const exampleSources = ' + JSON.strin
 
 execFileSync(process.execPath, [require.resolve('typescript/bin/tsc'), '-p', 'examples/frameworks/tsconfig.json'], {stdio:'inherit'});
 await import('./build-frameworks.mjs');
-
-const seriesFiles = Object.fromEntries(['series.ts','series.css'].map(name=>[name,readFileSync('examples/'+name,'utf8')]));
-writeFileSync('examples/series-sources.js','const exampleSources = '+JSON.stringify(seriesFiles)+';\n');

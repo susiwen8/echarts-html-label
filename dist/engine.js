@@ -96,7 +96,7 @@ export function createEngine(chart, options, overlay) {
     function cacheKey(rule, params, render) {
         if (rule.cache === false)
             return;
-        const prefix = [params.target, params.componentIndex,params.state,params.labelRole,params.dimensionIndex,rule.width, rule.height, rule.version];
+        const prefix = [params.target, params.componentIndex, params.state, params.labelRole, params.dimensionIndex, rule.width, rule.height, rule.version];
         if (rule.key) {
             const id = rule.key(params);
             if (typeof id !== 'string' && !Number.isFinite(id))
