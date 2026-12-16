@@ -152,7 +152,12 @@ declare const EChartsViewportLabels: typeof import('echarts-html-label/viewport'
   count.onchange = large.onchange = lod.onchange = () => { void render(); };
   el('repeat').onclick = async () => {
     const job = revision;
-    const stats = await view?.refresh().catch(()=>null);
+    const current = view;
+    if (!current) return;
+    // A repeat requested during a template change should measure the warm cache.
+    await current.whenReady().catch(()=>null);
+    if (job!==revision || running) return;
+    const stats = await current.refresh().catch(()=>null);
     if (job===revision && stats) display(stats);
   };
   el('run').onclick = run;

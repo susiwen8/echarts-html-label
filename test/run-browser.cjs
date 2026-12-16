@@ -61,8 +61,10 @@ async function checkDemo(browser) {
     await page.locator('a[href="benchmark.html"]').click();
     await page.waitForSelector('[data-ehl-viewport]');
     assert.equal(await page.locator('#gallery button').count(),10);
-    await page.locator('#gallery button').filter({hasText:'sparkline'}).click();
-    await page.locator('#repeat').click();
+    await page.locator('#gallery button').filter({hasText:'sparkline'}).evaluate(button=>{
+      button.click();
+      document.getElementById('repeat').click();
+    });
     await page.waitForFunction(()=>Number(document.querySelectorAll('#readings b')[3]?.textContent)>0);
     await page.locator('#toggleSource').click();
     assert.equal(await page.locator('[data-file][aria-pressed=true]').getAttribute('data-file'), 'benchmark.ts');
