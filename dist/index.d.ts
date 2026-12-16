@@ -37,6 +37,12 @@ export interface LabelParams {
     readonly componentIndex: number;
     /** -1 for axes, legend and title. */
     readonly seriesIndex: number;
+    /** Populated by ECharts for declarative series labels. */
+    readonly seriesName?: string;
+    readonly seriesType?: string;
+    readonly seriesId?: string;
+    readonly color?: unknown;
+    readonly percent?: number;
     readonly dataIndex: number;
     readonly name: string;
     readonly value: unknown;
@@ -127,3 +133,4 @@ export declare function createHtmlLabels(chart: Chart, options?: Options): {
     };
     dispose(): void;
 };
+export { install, htmlLabel, whenHtmlLabelsReady, type HtmlEChartsOption, type HtmlLabelFields } from './declarative.js';

@@ -22,7 +22,62 @@ npm install echarts@6 github:susiwen8/echarts-html-label
 npm install echarts@6 ./echarts-html-label-0.1.0.tgz
 ```
 
-## 直接接入
+## 声明式系列标签
+
+[在线切换 Vue、React、Svelte 和两种接入方式](https://susiwen8.github.io/echarts-html-label/frameworks.html)。页面默认使用声明式 API，展开「查看示例源码」后选择 `main.ts` 可直接定位到配置。
+
+在初始化前注册一次 `echarts.use(install)`。按需引入时使用 `echarts/core` 的 `use`，同时注册所需系列、组件和 CanvasRenderer。之后照常调用同步的 `chart.setOption`，扩展通过 ECharts 更新钩子读取当前数据和标签图元，在原有 Canvas 中显示 HTML 快照。它不会替换实例方法、二次提交 option 或创建 DOM 覆盖层。
+
+```ts
+import * as echarts from 'echarts';
+import { install, htmlLabel, whenHtmlLabelsReady, type HtmlEChartsOption } from 'echarts-html-label';
+
+echarts.use(install);
+const chart = echarts.init(document.getElementById('chart')!);
+const option: HtmlEChartsOption = {
+  animation: false,
+  xAxis: { type: 'category', data: ['杭州', '上海'] },
+  yAxis: { type: 'value', max: 150 },
+  series: [{
+    id: 'sales', type: 'bar', data: [90, 110],
+    label: htmlLabel({
+      position: 'top',
+      formatter: '{b} {c}',
+      htmlCache: 'auto',
+      htmlFormatter({ name, value }) {
+        const node = document.createElement('strong');
+        node.style.cssText = 'padding:4px 8px;background:#1648ac;color:white;border-radius:6px';
+        node.textContent = name + ' ' + value;
+        return node;
+      }
+    })
+  }]
+};
+chart.setOption(option);
+const result = await whenHtmlLabelsReady(chart);
+if (result.mode !== 'cancelled') {
+  const png = chart.getDataURL({ type: 'png', pixelRatio: 2 });
+  console.log(png.length, result.rendered, result.reused, result.issues);
+}
+```
+
+`htmlLabel({...})` 自动设置 `show: true` 和 `renderMode: 'html'`，可放入标准 `echarts.EChartsOption`。使用 `HtmlEChartsOption` 时也可以直接写 `label: { show: true, renderMode: 'html', htmlFormatter: p => p.name }`。局部合并时用 `label: { renderMode: 'native' }` 关闭。
+
+| 系列 label 字段 | 用法 |
+| --- | --- |
+| `formatter` | 原生显示内容。浏览器缺少 HTML-in-Canvas、使用 SVG、快照失败或返回 null 时保留。 |
+| `htmlFormatter` | 同步返回新建且未挂载的 HTMLElement、纯文本字符串、框架组件快照或 null。字符串按 textContent 处理。参数含当前数据项、原始 dataIndex、encoded 和 state。 |
+| `htmlCache` | 默认不自动缓存。设为 `'auto'` 后根据函数身份和参数复用，建议保持函数引用稳定。设为 false 同时禁用手动键。 |
+| `htmlKey`、`htmlVersion` | 手动键函数返回字符串或数字，需覆盖组件和内容依赖。外部主题、语言等变化时更新版本号或键。 |
+| `htmlWidth`、`htmlHeight` | 可选的正整数 CSS 像素尺寸，未设置时测量实际内容。 |
+| `htmlPlaceholder` | 等待期间默认显示原生标签。可选 `'hidden'` 或 `'previous'`，后者在同系列、同渲染函数和同一标签图元复用时显示上一次快照。 |
+
+- 支持 bar、pie、普通 scatter 和有可见 symbol 的 line。只处理系列级配置且已有可见标签图元的数据项，跳过 large 和渐进式绘制。布局仍由 ECharts 控制，饼图引导线等几何布局不会按异步快照尺寸完整重算。
+- `emphasis.label`、`select.label` 和 `blur.label` 可分别提供 `htmlFormatter`，未提供时默认沿用正常态快照。可用 `renderMode: 'native'` 或原生 formatter 覆盖某个状态。快照不保留 DOM 事件或框架订阅。
+- 继续使用原生 merge、resize、dataZoom 和 lazyUpdate。导出前等待 `whenHtmlLabelsReady(chart)`，连续更新时跟随最新一轮。它只等待标签，图表动画另行处理。返回值包含模式、绘制数、复用数和可选的逐项错误。浏览器不支持时不会调用 HTML 工厂或挂载组件。
+- 每轮默认最多处理 5,000 个数据项、512 个新快照，位图预算 32 MiB。超限部分保留原生标签。需要自定义预算或绘制坐标轴、图例、标题等组件时使用下方命令式接口。两种接口应避免同时管理同一标签。
+
+## 命令式接入
 
 HTML 标签使用辅助 Canvas 的 paint 事件生成位图。用下方的异步 setOption 提交完整配置，等待它完成后再导出。图表的 resize、事件和 dispatchAction 仍通过原始 chart 实例使用。导出包含交互层的图表时使用 labels.getDataURL。
 

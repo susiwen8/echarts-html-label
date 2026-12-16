@@ -1,16 +1,18 @@
 import type { EChartsOption } from 'echarts';
-import { createHtmlLabels, supportsHtmlLabels } from 'echarts-html-label';
+import { createHtmlLabels, htmlLabel, install, supportsHtmlLabels, whenHtmlLabelsReady } from 'echarts-html-label';
 import { renderers } from './labels';
 
 declare const echarts: typeof import('echarts');
 const el = (id: string) => document.getElementById(id)!;
-const chart = echarts.init(el('chart'), null, {renderer:'canvas'});
+echarts.use(install);
+const chart = echarts.init(el('chart'), null, {renderer:'canvas',devicePixelRatio:3});
 const labels = createHtmlLabels(chart, {pixelRatio: 3});
 const supported = supportsHtmlLabels();
 const colors = {vue:'#12a178', react:'#168ac7', svelte:'#ee692e'};
 const data = [721, 582, 933, 667, 815];
 const cities = ['杭州','上海','广州','成都','深圳'];
 let revision = 0;
+let declarative = true;
 
 function active() {
   const name = location.hash.slice(1);
@@ -24,6 +26,7 @@ async function update() {
   const narrow = chart.getWidth() < 610;
   const city = {type:'category', data:cities} as const;
   const value = {type:'value', min:0, max:1000} as const;
+  const native = {show:true, position:narrow ? 'right' as const : 'top' as const, formatter:'{c}'};
   const option: EChartsOption = {
     animation: false,
     grid: {left:52, top:48, bottom:44, right:narrow ? 86 : 30},
@@ -32,7 +35,12 @@ async function update() {
     series: [{
       type:'bar', data, barMaxWidth:46,
       itemStyle:{color, borderRadius:5},
-      label:{show:true, position:narrow ? 'right' : 'top', formatter:'{c}'}
+      label: declarative ? htmlLabel({
+        ...native,
+        htmlFormatter: renderers[framework],
+        htmlCache: 'auto',
+        htmlPlaceholder: 'hidden'
+      }) : native
     }]
   };
   for (const link of document.querySelectorAll<HTMLAnchorElement>('#frameworks a')) {
@@ -42,9 +50,15 @@ async function update() {
   el('stats').textContent = '';
   el('status').textContent = '正在绘制…';
   const start = performance.now();
-  const result = await labels.setOption(option, {
-    render: renderers[framework], cache:'auto'
-  }, {notMerge:true});
+  let result;
+  if (declarative) {
+    chart.setOption(option, {notMerge:true});
+    result = await whenHtmlLabelsReady(chart);
+  } else {
+    result = await labels.setOption(option, {
+      render: renderers[framework], cache:'auto'
+    }, {notMerge:true});
+  }
   if (job !== revision) return;
   el('status').dataset.mode = result.mode;
   el('status').textContent = result.mode === 'html' ? 'HTML-in-Canvas' : '原生标签';
@@ -54,12 +68,24 @@ async function update() {
     : result.issues?.length ? '有 '+result.issues.length+' 个标签生成失败，已保留原生标签。' : '';
 }
 
+for (const id of ['declarative','imperative']) {
+  el(id).onclick = () => {
+    if (declarative === (id==='declarative')) return;
+    labels.clearCache();
+    declarative = id==='declarative';
+    el('declarative').setAttribute('aria-pressed',String(declarative));
+    el('imperative').setAttribute('aria-pressed',String(!declarative));
+    el('method').textContent = declarative ? 'chart.setOption' : 'labels.setOption';
+    void update();
+  };
+}
 el('again').onclick = () => { void update(); };
 el('change').onclick = () => { data[0] = data[0]===721 ? 854 : 721; void update(); };
 el('save').onclick = async () => {
-  await labels.whenReady();
+  if (declarative) await whenHtmlLabelsReady(chart);
+  else await labels.whenReady();
   const a = document.createElement('a');
-  a.href = labels.getDataURL({pixelRatio:3,backgroundColor:'#fff'});
+  a.href = chart.getDataURL({pixelRatio:3,backgroundColor:'#fff'});
   a.download = active()+'-labels.png';
   a.click();
 };

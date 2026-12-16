@@ -38,7 +38,7 @@
   function showChart() {
     if (!chartButton) {
       const framework = document.querySelector('#frameworks [aria-current]')?.hash.slice(1) || 'vue';
-      locate(file === 'labels.tsx' ? framework+': ' : file === 'main.ts' ? 'labels.setOption' : '');
+      locate(file === 'labels.tsx' ? framework+': ' : file === 'main.ts' ? (document.getElementById('method').textContent === 'chart.setOption' ? 'htmlFormatter:' : 'labels.setOption') : '');
       return;
     }
     const current = document.querySelector('#examples [aria-current]');
@@ -83,6 +83,9 @@
   if (shortcuts) document.getElementById('tileSource').onclick = () => locate(file.startsWith('benchmark.') ? 'const templates' : location.hash === '#interactive' ? 'const liveCard'
     : location.hash === '#components' ? 'const componentRenderer' : 'function tile(');
   if (shortcuts) document.getElementById('setupSource').onclick = () => locate('const rule');
+  for (const mode of document.querySelectorAll('.framework-demo .modes button')) {
+    mode.addEventListener('click',()=>{ if (!panel.hidden) showFile('main.ts'); });
+  }
   window.addEventListener('hashchange', () => {
     if (!panel.hidden && file !== 'demo.css') showChart();
   });

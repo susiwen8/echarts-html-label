@@ -28,6 +28,14 @@ async function check(browser, fallback, requireNative) {
   if (fallback) assert.match(components,/native fallback without mounting/);
   else if (requireNative) assert.match(components,/mixed frameworks in one paint/);
   assert.deepEqual(errors,[]);
+  await page.goto(pathToFileURL(path.join(__dirname,'declarative.html')).href);
+  await page.waitForFunction(() => /^(PASS|FAIL)/.test(document.querySelector('#results').textContent));
+  const declarative = await page.locator('#results').textContent();
+  console.log(declarative);
+  assert.match(declarative,/^PASS/);
+  if (fallback) assert.match(declarative,/no factories/);
+  else if (requireNative) assert.match(declarative,/2x PNG contains HTML pixels/);
+  assert.deepEqual(errors,[]);
   await page.close();
 }
 
@@ -93,7 +101,15 @@ async function checkDemo(browser) {
     await page.locator('#toggleSource').click();
     assert.match(await page.locator('#sourceCode .current').textContent(), /svelteLabel/);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-    console.log('PASS framework demo, single edit and TSX source');
+    await page.locator('[data-file="main.ts"]').click();
+    assert.match(await page.locator('#sourceCode .current').textContent(), /htmlFormatter/);
+    await page.locator('#imperative').click();
+    await page.waitForFunction(()=>document.querySelector('#stats').textContent.includes('新绘制 5'));
+    assert.match(await page.locator('#sourceCode .current').textContent(), /labels.setOption/);
+    await page.locator('#declarative').click();
+    await page.waitForFunction(()=>document.querySelector('#stats').textContent.includes('新绘制 5'));
+    assert.match(await page.locator('#sourceCode .current').textContent(), /htmlFormatter/);
+    console.log('PASS framework demo, API switch, single edit and TSX source');
   } finally {
     await page.close();
   }

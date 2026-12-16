@@ -268,3 +268,9 @@ h2 { font-size: 18px; font-weight: 650 }
   header nav { gap: 6px }
   #frameworks { font-size: 12px; gap: 6px }
 }
+.framework-demo .toolbar { flex-direction: row; flex-wrap: wrap }
+#method { font: 600 13px ui-monospace, monospace; color: #5048de }
+@media (max-width: 580px) {
+  .framework-demo .toolbar { justify-content: center; padding-bottom: 10px }
+  .framework-demo .modes button { padding: 4px 10px }
+}

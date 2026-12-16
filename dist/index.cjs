@@ -21,7 +21,10 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 var index_exports = {};
 __export(index_exports, {
   createHtmlLabels: () => createHtmlLabels,
-  supportsHtmlLabels: () => supportsHtmlLabels
+  htmlLabel: () => htmlLabel,
+  install: () => install,
+  supportsHtmlLabels: () => supportsHtmlLabels,
+  whenHtmlLabelsReady: () => whenHtmlLabelsReady
 });
 module.exports = __toCommonJS(index_exports);
 
@@ -110,11 +113,11 @@ async function waitForAssets(doc, tasks, signal, ms) {
   }
   if (!promises.length) return;
   let timer;
-  let stop;
+  let stop2;
   try {
     await Promise.race([Promise.all(promises), new Promise((resolve, reject) => {
-      stop = () => reject(new Error("Cancelled"));
-      signal.addEventListener("abort", stop, { once: true });
+      stop2 = () => reject(new Error("Cancelled"));
+      signal.addEventListener("abort", stop2, { once: true });
       timer = setTimeout(() => {
         const error = new Timeout("Asset timeout");
         for (const task of waiting) task.failure = error;
@@ -122,11 +125,11 @@ async function waitForAssets(doc, tasks, signal, ms) {
         if (doc.fonts?.status === "loading") reject(error);
         else resolve();
       }, ms);
-      if (signal.aborted) stop();
+      if (signal.aborted) stop2();
     })]);
   } finally {
     clearTimeout(timer);
-    signal.removeEventListener("abort", stop);
+    signal.removeEventListener("abort", stop2);
   }
 }
 function createTask(doc, rule, content, key, pooled) {
@@ -260,95 +263,6 @@ async function rasterize(doc, support, tasks, order, rejected, ratio, budget, ti
     canvas.remove();
     canvas.width = canvas.height = 0;
   }
-}
-
-// src/ticks.ts
-function read(chart, rules) {
-  const ticks = [];
-  const model = chart.getModel?.();
-  if (!model) return ticks;
-  for (const rule of rules) {
-    const index = rule.componentIndex ?? 0;
-    const axis2 = model.getComponent(rule.target, index)?.axis;
-    if (axis2?.type !== "value" || !axis2.scale?.getTicks || !axis2.scale.getLabel) continue;
-    const scale = axis2.scale;
-    const values = scale.getTicks().map((tick) => tick.value).filter(Number.isFinite);
-    ticks.push({ key: rule.target + "/" + index, values, format: (n) => scale.getLabel({ value: n }) });
-  }
-  return ticks;
-}
-function numericRules(option, rules) {
-  return rules.filter((rule) => {
-    const target = rule.target;
-    if (target !== "xAxis" && target !== "yAxis" || rule.ticks !== "auto") return false;
-    const value = option[target];
-    const model = Array.isArray(value) ? value[rule.componentIndex ?? 0] : value;
-    return model && model.show !== false && model.axisLabel?.show !== false && (model.type === "value" || !model.type && !model.data);
-  });
-}
-function axisPatch(option, rules) {
-  const patch = {};
-  for (const rule of rules) {
-    const name = rule.target;
-    const index = rule.componentIndex ?? 0;
-    const models = Array.isArray(option[name]) ? option[name] : [option[name]];
-    patch[name] ?? (patch[name] = models.map(() => ({})));
-    const { id, axisLabel } = models[index];
-    patch[name][index] = id == null ? { axisLabel } : { id, axisLabel };
-  }
-  return patch;
-}
-function watchTicks(chart, rules, draw) {
-  const zr = chart.getZr?.();
-  let signature = "";
-  let controller;
-  let pending;
-  let stopped = false;
-  function refresh() {
-    if (stopped || chart.isDisposed?.()) return;
-    let ticks;
-    try {
-      ticks = read(chart, rules);
-    } catch {
-      return;
-    }
-    if (!ticks.length) return;
-    const next = JSON.stringify(ticks.map((t) => [t.key, t.values]));
-    if (next === signature) return pending;
-    signature = next;
-    controller?.abort();
-    const job = controller = new AbortController();
-    pending = draw(ticks, job.signal).catch((error) => ({
-      mode: "native",
-      rendered: 0,
-      reused: 0,
-      reason: "error",
-      error
-    }));
-    return pending;
-  }
-  let scheduled = false;
-  function rendered() {
-    if (!scheduled) {
-      scheduled = true;
-      void Promise.resolve().then(() => {
-        scheduled = false;
-        refresh();
-      });
-    }
-  }
-  zr?.on?.("rendered", rendered);
-  return {
-    refresh,
-    cancel() {
-      controller?.abort();
-    },
-    stop() {
-      stopped = true;
-      controller?.abort();
-      if (!chart.isDisposed?.()) zr?.off?.("rendered", rendered);
-    }
-  };
 }
 
 // src/layout.ts
@@ -623,6 +537,585 @@ function createOverlay(chart) {
   return { available, lookup: (key) => keyed.get(key), commit, dispose, getDataURL };
 }
 
+// src/engine.ts
+function tileFor(target) {
+  if (target.slot) return { ...target.slot.tile, image: target.slot.anchor };
+  const source = target.source;
+  return source && ("image" in source ? source : source.tile);
+}
+function tokenStyle({ width, height, image }) {
+  return { width, height, lineHeight: height, padding: 0, backgroundColor: { image } };
+}
+function fingerprint(value) {
+  try {
+    return JSON.stringify(value, (_key, v) => {
+      if (typeof v === "function" || typeof v === "symbol" || typeof v === "number" && !Number.isFinite(v) || v && typeof v === "object" && !Array.isArray(v) && Object.getPrototypeOf(v) !== Object.prototype && Object.getPrototypeOf(v) !== null)
+        throw new Error("Not plain data");
+      return v;
+    });
+  } catch {
+    return void 0;
+  }
+}
+var revisions = /* @__PURE__ */ new WeakMap();
+function fontRevision(fonts) {
+  if (!fonts) return 0;
+  let revision = revisions.get(fonts);
+  if (!revision) {
+    const counter = { value: 0 };
+    const bump = () => {
+      counter.value++;
+    };
+    fonts.addEventListener("loadingdone", bump);
+    fonts.addEventListener("loadingerror", bump);
+    revisions.set(fonts, revision = counter);
+  }
+  return revision.value;
+}
+function createEngine(chart, options, overlay) {
+  let generation = 0;
+  const max = positive(options.maxLabels ?? 5e3, "maxLabels", true);
+  const entries = positive(options.maxCacheEntries ?? 512, "maxCacheEntries", true);
+  const budget = positive(options.maxBytes ?? 32 * 1024 * 1024, "maxBytes");
+  const timeout = positive(options.timeoutMs ?? 2500, "timeoutMs");
+  let ratio = options.pixelRatio ?? Math.min(3, globalThis.devicePixelRatio || 1);
+  if (!Number.isFinite(ratio) || ratio <= 0 || ratio > 8) throw new RangeError("pixelRatio");
+  const lru = /* @__PURE__ */ new Map();
+  let bytes = 0;
+  function cache(key, tile) {
+    if (!entries) return;
+    bytes -= lru.get(key)?.bytes ?? 0;
+    lru.delete(key);
+    lru.set(key, tile);
+    bytes += tile.bytes;
+    while (lru.size > entries || bytes > budget) {
+      const first = lru.keys().next().value;
+      bytes -= lru.get(first).bytes;
+      lru.delete(first);
+    }
+  }
+  const unique = positive(options.maxUniqueLabels ?? 512, "maxUniqueLabels", true);
+  const atomic = options.overflowStrategy === "fallback";
+  const renderIds = /* @__PURE__ */ new WeakMap();
+  let nextId = 0;
+  let environment = "";
+  let fontSet;
+  function invalidate() {
+    generation++;
+    lru.clear();
+    bytes = 0;
+  }
+  function checkEnvironment(doc) {
+    if (overlay && doc.fonts !== fontSet) {
+      fontSet?.removeEventListener("loadingdone", invalidate);
+      fontSet?.removeEventListener("loadingerror", invalidate);
+      fontSet = doc.fonts;
+      fontSet?.addEventListener("loadingdone", invalidate);
+      fontSet?.addEventListener("loadingerror", invalidate);
+      invalidate();
+    }
+    const win = doc.defaultView;
+    ratio = options.pixelRatio ?? Math.min(3, win?.devicePixelRatio || 1);
+    const signature = JSON.stringify([
+      ratio,
+      overlay ? null : fontRevision(doc.fonts),
+      win?.innerWidth,
+      win?.innerHeight,
+      win?.matchMedia?.("(prefers-color-scheme: dark)").matches,
+      ...[doc.documentElement, doc.body, chart.getDom?.()].map((el) => [el?.className, el?.lang, el?.dir, el?.getAttribute?.("style"), el?.getAttribute?.("data-theme")])
+    ]);
+    if (signature !== environment) {
+      invalidate();
+      environment = signature;
+    }
+  }
+  function cacheKey(rule, params, render2) {
+    if (rule.cache === false) return;
+    const prefix = [params.target, params.componentIndex, params.state, rule.width, rule.height, rule.version];
+    if (rule.key) {
+      const id = rule.key(params);
+      if (typeof id !== "string" && !Number.isFinite(id)) throw new TypeError("Invalid cache key");
+      return JSON.stringify([...prefix, "key", id]);
+    }
+    if (rule.cache !== "auto") return;
+    if (!renderIds.has(render2)) renderIds.set(render2, ++nextId);
+    return fingerprint([...prefix, "auto", renderIds.get(render2), params]);
+  }
+  async function render(collect3, signal, reserved = { rows: 0, bytes: 0, rendered: 0 }) {
+    const issues = [];
+    function fail(p, error) {
+      const { target, componentIndex, seriesIndex, dataIndex, state } = p;
+      issues.push({ target, componentIndex, seriesIndex, dataIndex, state, reason: reason(error), error });
+    }
+    const native2 = (why) => ({
+      targets: [],
+      result: {
+        mode: "native",
+        rendered: 0,
+        reused: 0,
+        reason: why,
+        ...issues.length ? { issues, error: issues[0].error } : {}
+      }
+    });
+    const doc = chart.getDom?.()?.ownerDocument ?? globalThis.document;
+    const type = chart.getZr?.().painter?.getType?.();
+    if (!doc?.body || type && type !== "canvas") return native2("unsupported");
+    const support = context(doc);
+    if (!support) return native2("unsupported");
+    checkEnvironment(doc);
+    const targets = collect3(fail);
+    if (!overlay) await Promise.resolve();
+    const live = /* @__PURE__ */ new Set();
+    const canMount = overlay && targets.some((t) => t.rule.interactive || t.rule.layout) && overlay.available();
+    const queued = /* @__PURE__ */ new Map();
+    const pending = [];
+    const order = /* @__PURE__ */ new Set();
+    const rejected = /* @__PURE__ */ new Set();
+    const admitted = /* @__PURE__ */ new Set();
+    for (const target of targets) {
+      const { rule, params } = target;
+      if (signal.aborted) break;
+      if (atomic && issues.length) return native2(issues[0].reason);
+      try {
+        const row = params.target + "/" + params.componentIndex + "/" + params.dataIndex;
+        if (admitted.size + reserved.rows >= max && !admitted.has(row)) throw new Limit("maxLabels");
+        const render2 = params.state === "normal" ? rule.render : rule.states[params.state];
+        const mount = !!(rule.interactive || rule.layout);
+        if (mount && !canMount) throw new Error("Live labels require a chart in a Canvas viewport");
+        let key = cacheKey(rule, params, render2);
+        if (key !== void 0 && mount) {
+          key = JSON.stringify([generation, row, key]);
+          const slot = overlay.lookup(key);
+          if (slot) {
+            target.slot = slot;
+            target.source = slot.tile;
+            order.add(slot.tile);
+            admitted.add(row);
+            continue;
+          }
+        }
+        if (key !== void 0 && !mount) {
+          const hit = lru.get(key);
+          if (hit) {
+            order.add(hit);
+            cache(key, hit);
+            admitted.add(row);
+            target.source = hit;
+            continue;
+          }
+          const existing = queued.get(key);
+          if (existing) {
+            admitted.add(row);
+            target.source = existing;
+            continue;
+          }
+        }
+        if (pending.length + reserved.rendered >= unique) throw new Limit("maxUniqueLabels");
+        if (rule.width !== void 0) positive(rule.width, "width");
+        if (rule.height !== void 0) positive(rule.height, "height");
+        const content = render2(params);
+        if (content === null) continue;
+        const task = createTask(doc, rule, content, key);
+        if (mount && task.component) throw new TypeError("Component snapshots cannot use interactive or layout");
+        pending.push(task);
+        order.add(task);
+        if (mount) live.add(task);
+        else if (key !== void 0) queued.set(key, task);
+        admitted.add(row);
+        target.source = task;
+      } catch (error) {
+        fail(params, error);
+      }
+    }
+    if (atomic && issues.length) return native2(issues[0].reason);
+    if (!signal.aborted && pending.length) {
+      await rasterize(doc, support, pending, order, rejected, ratio, budget - reserved.bytes, timeout, options.waitForAssets !== false, signal);
+    }
+    if (!pending.length) {
+      let remaining = budget - reserved.bytes;
+      for (const tile of order) if ("image" in tile) {
+        if (tile.bytes > remaining) rejected.add(tile);
+        else remaining -= tile.bytes;
+      }
+    }
+    let count = 0;
+    for (const target of targets) {
+      const task = target.source;
+      if (task && "tile" in task && task.tile && live.has(task)) {
+        target.slot = makeSlot(task.box, task.tile, task.key);
+      }
+      if (task && "image" in task && rejected.has(task)) {
+        target.slot = void 0;
+        target.source = void 0;
+        fail(target.params, new Limit("Bitmap budget"));
+      }
+      if (task && "failure" in task && task.failure) fail(target.params, task.failure);
+      if (tileFor(target)) count++;
+    }
+    if (!count || atomic && issues.length) return native2(issues[0]?.reason ?? "empty");
+    let rendered = 0;
+    if (!signal.aborted) for (const task of pending) {
+      if (!task.tile) continue;
+      rendered++;
+      if (!live.has(task) && task.key !== void 0) cache(task.key, task.tile);
+    }
+    const result = { mode: "html", rendered, reused: count - rendered };
+    if (issues.length) result.issues = issues;
+    return { targets, result };
+  }
+  return {
+    render,
+    invalidate,
+    stats: () => ({ entries: lru.size, bytes }),
+    dispose() {
+      fontSet?.removeEventListener("loadingdone", invalidate);
+      fontSet?.removeEventListener("loadingerror", invalidate);
+      invalidate();
+    }
+  };
+}
+
+// src/ticks.ts
+function read(chart, rules) {
+  const ticks = [];
+  const model = chart.getModel?.();
+  if (!model) return ticks;
+  for (const rule of rules) {
+    const index = rule.componentIndex ?? 0;
+    const axis2 = model.getComponent(rule.target, index)?.axis;
+    if (axis2?.type !== "value" || !axis2.scale?.getTicks || !axis2.scale.getLabel) continue;
+    const scale = axis2.scale;
+    const values = scale.getTicks().map((tick) => tick.value).filter(Number.isFinite);
+    ticks.push({ key: rule.target + "/" + index, values, format: (n) => scale.getLabel({ value: n }) });
+  }
+  return ticks;
+}
+function numericRules(option, rules) {
+  return rules.filter((rule) => {
+    const target = rule.target;
+    if (target !== "xAxis" && target !== "yAxis" || rule.ticks !== "auto") return false;
+    const value = option[target];
+    const model = Array.isArray(value) ? value[rule.componentIndex ?? 0] : value;
+    return model && model.show !== false && model.axisLabel?.show !== false && (model.type === "value" || !model.type && !model.data);
+  });
+}
+function axisPatch(option, rules) {
+  const patch2 = {};
+  for (const rule of rules) {
+    const name = rule.target;
+    const index = rule.componentIndex ?? 0;
+    const models = Array.isArray(option[name]) ? option[name] : [option[name]];
+    patch2[name] ?? (patch2[name] = models.map(() => ({})));
+    const { id, axisLabel } = models[index];
+    patch2[name][index] = id == null ? { axisLabel } : { id, axisLabel };
+  }
+  return patch2;
+}
+function watchTicks(chart, rules, draw) {
+  const zr = chart.getZr?.();
+  let signature = "";
+  let controller;
+  let pending;
+  let stopped = false;
+  function refresh() {
+    if (stopped || chart.isDisposed?.()) return;
+    let ticks;
+    try {
+      ticks = read(chart, rules);
+    } catch {
+      return;
+    }
+    if (!ticks.length) return;
+    const next = JSON.stringify(ticks.map((t) => [t.key, t.values]));
+    if (next === signature) return pending;
+    signature = next;
+    controller?.abort();
+    const job = controller = new AbortController();
+    pending = draw(ticks, job.signal).catch((error) => ({
+      mode: "native",
+      rendered: 0,
+      reused: 0,
+      reason: "error",
+      error
+    }));
+    return pending;
+  }
+  let scheduled = false;
+  function rendered() {
+    if (!scheduled) {
+      scheduled = true;
+      void Promise.resolve().then(() => {
+        scheduled = false;
+        refresh();
+      });
+    }
+  }
+  zr?.on?.("rendered", rendered);
+  return {
+    refresh,
+    cancel() {
+      controller?.abort();
+    },
+    stop() {
+      stopped = true;
+      controller?.abort();
+      if (!chart.isDisposed?.()) zr?.off?.("rendered", rendered);
+    }
+  };
+}
+
+// src/declarative.ts
+function htmlLabel(config) {
+  return { show: true, ...config, renderMode: "html" };
+}
+var states = ["emphasis", "select", "blur"];
+var supported = /* @__PURE__ */ new Set(["bar", "line", "scatter", "pie"]);
+function textAt(data, index) {
+  const el = data.getItemGraphicEl(index);
+  return el?.getTextContent?.() ?? el?.getSymbolPath?.()?.getTextContent?.();
+}
+function paramsFor(series, data, index) {
+  const p = series.getDataParams(index);
+  const encoded = /* @__PURE__ */ Object.create(null);
+  for (const [key, dims] of Object.entries(p.encode ?? {})) {
+    if (!Array.isArray(dims)) continue;
+    encoded[key] = dims.map((dim) => {
+      if (Array.isArray(p.value)) return p.value[dim];
+      const name = data.getDimension(dim);
+      if (p.value && typeof p.value === "object") return p.value[name];
+      return data.get(name, index);
+    });
+  }
+  return {
+    ...p,
+    target: "series",
+    seriesIndex: p.seriesIndex,
+    componentIndex: p.seriesIndex,
+    name: String(p.name ?? ""),
+    dataIndex: p.dataIndex,
+    data: p.data,
+    value: p.value,
+    state: "normal",
+    dimensionNames: p.dimensionNames ?? [],
+    encoded
+  };
+}
+function collect(series, items, targets) {
+  const option = series.option;
+  const label = option.label;
+  const data = series.getData();
+  for (let i = 0; i < data.count(); i++) {
+    const text = textAt(data, i);
+    if (!text || !data.getItemModel(i).get(["label", "show"])) continue;
+    const params = paramsFor(series, data, i);
+    const item = { text, data, index: i, targets: {}, nativeStates: /* @__PURE__ */ new Set(), placeholder: label.htmlPlaceholder };
+    const add = (state, config, render) => {
+      const rule = {
+        render,
+        states: state === "normal" ? void 0 : { [state]: render },
+        width: config.htmlWidth,
+        height: config.htmlHeight,
+        cache: config.htmlCache,
+        key: config.htmlKey,
+        version: config.htmlVersion
+      };
+      const target = { params: state === "normal" ? params : { ...params, state }, rule, priority: 0 };
+      item.targets[state] = target;
+      targets.push(target);
+    };
+    add("normal", label, label.htmlFormatter);
+    for (const state of states) {
+      const override = option[state]?.label;
+      if (!override) continue;
+      if (override.renderMode === "native" || override.show === false) item.nativeStates.add(state);
+      else if (typeof override.htmlFormatter === "function") {
+        add(state, { ...label, ...override }, override.htmlFormatter);
+      } else if (override.formatter != null) item.nativeStates.add(state);
+    }
+    items.push(item);
+  }
+}
+function decorated(style, tile) {
+  if (!tile) return { ...style, text: "", opacity: 0 };
+  const { width, height } = tile;
+  return {
+    ...style,
+    text: "{ehlSnapshot| }",
+    padding: 0,
+    borderWidth: 0,
+    backgroundColor: "transparent",
+    width,
+    height,
+    lineHeight: height,
+    rich: { ehlSnapshot: tokenStyle(tile) }
+  };
+}
+function edit(text, update2) {
+  const active = text.currentStates?.slice() ?? [];
+  if (active.length) text.clearStates(true);
+  try {
+    update2();
+  } finally {
+    if (active.length) text.useStates(active, true);
+  }
+}
+function patch(item, tiles, hidden = false) {
+  const { text } = item;
+  let original;
+  const old = {};
+  edit(text, () => {
+    original = text.style;
+    if (tiles.normal || hidden) text.useStyle(decorated(original, tiles.normal));
+    for (const state of states) {
+      const st = text.ensureState(state);
+      old[state] = st.style;
+      if (item.nativeStates.has(state) || item.targets[state] && !tiles[state] && !hidden) {
+        if (tiles.normal) st.style = {
+          width: void 0,
+          height: void 0,
+          lineHeight: void 0,
+          rich: void 0,
+          ...original,
+          ...st.style
+        };
+        continue;
+      }
+      const tile = tiles[state] ?? tiles.normal;
+      if (tile || hidden) st.style = decorated(st.style ?? {}, tile);
+    }
+  });
+  return () => edit(text, () => {
+    text.useStyle(original);
+    for (const state of states) text.ensureState(state).style = old[state];
+  });
+}
+var sessions = /* @__PURE__ */ new WeakMap();
+function stop(session) {
+  session.controller?.abort();
+  session.controller = void 0;
+  for (const undo of session.undo.splice(0)) undo();
+}
+var native = (reason2, error) => ({ mode: "native", rendered: 0, reused: 0, reason: reason2, ...error ? { error } : {} });
+var cancelled = () => ({ mode: "cancelled", rendered: 0, reused: 0 });
+function update(model, api) {
+  const zr = api.getZr();
+  let session = sessions.get(zr);
+  if (session) stop(session);
+  const series = [];
+  model.eachSeries((s) => {
+    if (s.pipelineContext?.large || s.pipelineContext?.progressiveRender) return;
+    const label = s.option.label;
+    if (supported.has(s.subType) && label?.renderMode === "html" && typeof label.htmlFormatter === "function") {
+      series.push(s);
+    }
+  });
+  if (!series.length || api.isSSR?.()) {
+    sessions.delete(zr);
+    return;
+  }
+  if (!session) {
+    session = { engine: createEngine(api, {}), previous: /* @__PURE__ */ new WeakMap(), undo: [] };
+    sessions.set(zr, session);
+  }
+  const owner = session;
+  const job = owner.controller = new AbortController();
+  const items = [];
+  const stale = () => job.signal.aborted || api.isDisposed() || owner.controller !== job;
+  const watchdog = setInterval(() => {
+    if (api.isDisposed()) job.abort();
+  }, 50);
+  const placeholders = [];
+  function restore() {
+    for (const undo of placeholders.splice(0)) undo();
+  }
+  job.signal.addEventListener("abort", restore, { once: true });
+  owner.ready = (async () => {
+    if (zr.painter.getType() !== "canvas") return native("unsupported");
+    const batch = await owner.engine.render(() => {
+      const targets = [];
+      for (const s of series) collect(s, items, targets);
+      for (const item of items) {
+        if (item.placeholder === "hidden") placeholders.push(patch(item, {}, true));
+        if (item.placeholder === "previous") {
+          const last = owner.previous.get(item.text);
+          const { rule, params } = item.targets.normal;
+          if (last && last.render === rule.render && last.seriesId === params.seriesId) {
+            placeholders.push(patch(item, { normal: last.tile }));
+          }
+        }
+      }
+      return targets;
+    }, job.signal);
+    if (stale()) return cancelled();
+    const hadPlaceholder = placeholders.length > 0;
+    restore();
+    if (batch.result.mode !== "html") {
+      owner.previous = /* @__PURE__ */ new WeakMap();
+      if (hadPlaceholder) zr.refreshImmediately();
+      return batch.result;
+    }
+    for (const item of items) {
+      if (textAt(item.data, item.index) !== item.text) continue;
+      const tiles = {};
+      for (const state of Object.keys(item.targets)) {
+        const tile = tileFor(item.targets[state]);
+        if (tile) tiles[state] = tile;
+      }
+      owner.previous.delete(item.text);
+      if (!Object.keys(tiles).length) continue;
+      owner.undo.push(patch(item, tiles));
+      if (tiles.normal) {
+        const { rule, params } = item.targets.normal;
+        owner.previous.set(item.text, { tile: tiles.normal, render: rule.render, seriesId: params.seriesId });
+      }
+    }
+    api.updateLabelLayout?.();
+    if (!stale()) zr.refreshImmediately();
+    return stale() ? cancelled() : batch.result;
+  })().catch((error) => {
+    if (stale()) return cancelled();
+    for (const undo of owner.undo.splice(0)) undo();
+    return native("error", error);
+  }).finally(() => {
+    clearInterval(watchdog);
+    job.signal.removeEventListener("abort", restore);
+    restore();
+  });
+}
+function install(registers) {
+  registers.registerUpdateLifecycle("series:beforeupdate", (_model, api) => {
+    const session = sessions.get(api.getZr());
+    if (session) stop(session);
+  });
+  registers.registerPostUpdate(update);
+}
+async function whenHtmlLabelsReady(chart) {
+  if (chart.isDisposed?.()) return cancelled();
+  const zr = chart.getZr?.();
+  if (!zr) return native("unsupported");
+  const win = chart.getDom?.()?.ownerDocument?.defaultView;
+  if (win?.requestAnimationFrame) {
+    await new Promise((resolve) => {
+      const id = win.requestAnimationFrame(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+      const timer = setTimeout(() => {
+        win.cancelAnimationFrame(id);
+        resolve();
+      }, 100);
+    });
+  }
+  for (; ; ) {
+    if (chart.isDisposed?.()) return cancelled();
+    const pending = sessions.get(zr)?.ready;
+    if (!pending) return native("disabled");
+    const result = await pending;
+    if (chart.isDisposed?.()) return cancelled();
+    if (sessions.get(zr)?.ready === pending) return result;
+  }
+}
+
 // src/index.ts
 function record(v) {
   return v !== null && typeof v === "object" && !Array.isArray(v) && !ArrayBuffer.isView(v);
@@ -780,7 +1273,7 @@ function componentParams(option, target, index, ticks) {
   });
   return params;
 }
-function collect(option, rules, fail, rank, ticks) {
+function collect2(option, rules, fail, rank, ticks) {
   const series = sources(option).slice();
   const used = /* @__PURE__ */ new Set();
   const targets = [];
@@ -841,14 +1334,6 @@ function collect(option, rules, fail, rank, ticks) {
   }
   if (rank || rules.some((r) => r.priority)) targets.sort((a, b) => b.priority - a.priority);
   return { series, targets, materialized };
-}
-function tileFor(target) {
-  if (target.slot) return { ...target.slot.tile, image: target.slot.anchor };
-  const source = target.source;
-  return source && ("image" in source ? source : source.tile);
-}
-function tokenStyle({ width, height, image }) {
-  return { width, height, lineHeight: height, padding: 0, backgroundColor: { image } };
 }
 function applyComponents(option, targets, previous, ticks) {
   if (!previous.length && !targets.some((t) => isComponent(t.params.target))) {
@@ -982,10 +1467,10 @@ function applyTiles(option, series, targets, materialized) {
 function patchRows(base, patches) {
   const option = { ...base };
   const writers = /* @__PURE__ */ new Map();
-  for (const patch of patches) {
-    const dataset = "datasetIndex" in patch;
+  for (const patch2 of patches) {
+    const dataset = "datasetIndex" in patch2;
     const field = dataset ? "dataset" : "series";
-    const index = positive(dataset ? patch.datasetIndex : patch.seriesIndex, field, true);
+    const index = positive(dataset ? patch2.datasetIndex : patch2.seriesIndex, field, true);
     const id = field + index;
     let write = writers.get(id);
     if (!write) {
@@ -997,7 +1482,7 @@ function patchRows(base, patches) {
       write = createWriter(base, group[index], dataset, index);
       writers.set(id, write);
     }
-    write(positive(patch.dataIndex, "dataIndex", true), patch.data);
+    write(positive(patch2.dataIndex, "dataIndex", true), patch2.data);
   }
   return option;
 }
@@ -1044,222 +1529,37 @@ function createWriter(base, model, dataset, index) {
     rows[row + offset] = data;
   };
 }
-function fingerprint(value) {
-  try {
-    return JSON.stringify(value, (_key, v) => {
-      if (typeof v === "function" || typeof v === "symbol" || typeof v === "number" && !Number.isFinite(v) || record(v) && Object.getPrototypeOf(v) !== Object.prototype && Object.getPrototypeOf(v) !== null)
-        throw new Error("Not plain data");
-      return v;
-    });
-  } catch {
-    return void 0;
-  }
-}
 function createHtmlLabels(chart, options = {}) {
   const overlay = createOverlay(chart);
-  let generation = 0;
-  const max = positive(options.maxLabels ?? 5e3, "maxLabels", true);
-  const entries = positive(options.maxCacheEntries ?? 512, "maxCacheEntries", true);
-  const budget = positive(options.maxBytes ?? 32 * 1024 * 1024, "maxBytes");
-  const timeout = positive(options.timeoutMs ?? 2500, "timeoutMs");
-  let ratio = options.pixelRatio ?? Math.min(3, globalThis.devicePixelRatio || 1);
-  if (!Number.isFinite(ratio) || ratio <= 0 || ratio > 8) throw new RangeError("pixelRatio");
+  const engine = createEngine(chart, options, overlay);
   let active;
   let latest;
   let disposed = false;
-  const lru = /* @__PURE__ */ new Map();
-  let bytes = 0;
-  function cache(key, tile) {
-    if (!entries) return;
-    bytes -= lru.get(key)?.bytes ?? 0;
-    lru.delete(key);
-    lru.set(key, tile);
-    bytes += tile.bytes;
-    while (lru.size > entries || bytes > budget) {
-      const first = lru.keys().next().value;
-      bytes -= lru.get(first).bytes;
-      lru.delete(first);
-    }
-  }
   function clearCache() {
     active?.abort();
     watcher?.cancel();
     staged = void 0;
-    invalidate();
+    engine.invalidate();
   }
-  const unique = positive(options.maxUniqueLabels ?? 512, "maxUniqueLabels", true);
-  const atomic = options.overflowStrategy === "fallback";
-  const renderIds = /* @__PURE__ */ new WeakMap();
-  let nextId = 0;
   let last;
   let staged;
   let previousComponents = [];
   let watcher;
   let previousDatasets = /* @__PURE__ */ new Set();
-  let environment = "";
-  let fontSet;
-  function invalidate() {
-    generation++;
-    lru.clear();
-    bytes = 0;
-  }
-  function checkEnvironment(doc) {
-    if (doc.fonts !== fontSet) {
-      fontSet?.removeEventListener("loadingdone", invalidate);
-      fontSet?.removeEventListener("loadingerror", invalidate);
-      fontSet = doc.fonts;
-      fontSet?.addEventListener("loadingdone", invalidate);
-      fontSet?.addEventListener("loadingerror", invalidate);
-      invalidate();
-    }
-    const win = doc.defaultView;
-    ratio = options.pixelRatio ?? Math.min(3, win?.devicePixelRatio || 1);
-    const signature = JSON.stringify([
-      ratio,
-      win?.innerWidth,
-      win?.innerHeight,
-      win?.matchMedia?.("(prefers-color-scheme: dark)").matches,
-      ...[doc.documentElement, doc.body, chart.getDom?.()].map((el) => [el?.className, el?.lang, el?.dir, el?.getAttribute?.("style"), el?.getAttribute?.("data-theme")])
-    ]);
-    if (signature !== environment) {
-      invalidate();
-      environment = signature;
-    }
-  }
-  function cacheKey(rule, params, render) {
-    if (rule.cache === false) return;
-    const prefix = [params.target, params.componentIndex, params.state, rule.width, rule.height, rule.version];
-    if (rule.key) {
-      const id = rule.key(params);
-      if (typeof id !== "string" && !Number.isFinite(id)) throw new TypeError("Invalid cache key");
-      return JSON.stringify([...prefix, "key", id]);
-    }
-    if (rule.cache !== "auto") return;
-    if (!renderIds.has(render)) renderIds.set(render, ++nextId);
-    return fingerprint([...prefix, "auto", renderIds.get(render), params]);
-  }
   async function prepare(option, rules, signal, ticks, reserved = { rows: 0, bytes: 0, rendered: 0 }) {
-    const issues = [];
-    function fail(p, error) {
-      const { target, componentIndex, seriesIndex, dataIndex, state } = p;
-      issues.push({ target, componentIndex, seriesIndex, dataIndex, state, reason: reason(error), error });
-    }
-    const native = (why) => ({
-      option,
+    const original = { option, datasets: /* @__PURE__ */ new Set() };
+    if (!rules.length) return {
+      ...original,
       targets: [],
-      datasets: /* @__PURE__ */ new Set(),
-      result: {
-        mode: "native",
-        rendered: 0,
-        reused: 0,
-        reason: why,
-        ...issues.length ? { issues, error: issues[0].error } : {}
-      }
-    });
-    if (!rules.length) return native("disabled");
-    const doc = chart.getDom?.()?.ownerDocument ?? globalThis.document;
-    const type = chart.getZr?.().painter?.getType?.();
-    if (!doc?.body || type && type !== "canvas") return native("unsupported");
-    const support = context(doc);
-    if (!support) return native("unsupported");
-    checkEnvironment(doc);
-    const { series, targets, materialized } = collect(option, rules, fail, options.overflowStrategy === "priority", ticks);
-    const live = /* @__PURE__ */ new Set();
-    const canMount = rules.some((r) => r.interactive || r.layout) && overlay.available();
-    const queued = /* @__PURE__ */ new Map();
-    const pending = [];
-    const order = /* @__PURE__ */ new Set();
-    const rejected = /* @__PURE__ */ new Set();
-    const admitted = /* @__PURE__ */ new Set();
-    for (const target of targets) {
-      const { rule, params } = target;
-      if (signal.aborted) break;
-      if (atomic && issues.length) return native(issues[0].reason);
-      try {
-        const row = params.target + "/" + params.componentIndex + "/" + params.dataIndex;
-        if (admitted.size + reserved.rows >= max && !admitted.has(row)) throw new Limit("maxLabels");
-        const render = params.state === "normal" ? rule.render : rule.states[params.state];
-        const mount = !!(rule.interactive || rule.layout);
-        if (mount && !canMount) throw new Error("Live labels require a chart in a Canvas viewport");
-        let key = cacheKey(rule, params, render);
-        if (key !== void 0 && mount) {
-          key = JSON.stringify([generation, row, key]);
-          const slot = overlay.lookup(key);
-          if (slot) {
-            target.slot = slot;
-            target.source = slot.tile;
-            order.add(slot.tile);
-            admitted.add(row);
-            continue;
-          }
-        }
-        if (key !== void 0 && !mount) {
-          const hit = lru.get(key);
-          if (hit) {
-            order.add(hit);
-            cache(key, hit);
-            admitted.add(row);
-            target.source = hit;
-            continue;
-          }
-          const existing = queued.get(key);
-          if (existing) {
-            admitted.add(row);
-            target.source = existing;
-            continue;
-          }
-        }
-        if (pending.length + reserved.rendered >= unique) throw new Limit("maxUniqueLabels");
-        const content = render(params);
-        if (content === null) continue;
-        const task = createTask(doc, rule, content, key);
-        if (mount && task.component) throw new TypeError("Component snapshots cannot use interactive or layout");
-        pending.push(task);
-        order.add(task);
-        if (mount) live.add(task);
-        else if (key !== void 0) queued.set(key, task);
-        admitted.add(row);
-        target.source = task;
-      } catch (error) {
-        fail(params, error);
-      }
-    }
-    if (atomic && issues.length) return native(issues[0].reason);
-    if (!signal.aborted && pending.length) {
-      await rasterize(doc, support, pending, order, rejected, ratio, budget - reserved.bytes, timeout, options.waitForAssets !== false, signal);
-    }
-    if (!pending.length) {
-      let remaining = budget - reserved.bytes;
-      for (const tile of order) if ("image" in tile) {
-        if (tile.bytes > remaining) rejected.add(tile);
-        else remaining -= tile.bytes;
-      }
-    }
-    let count = 0;
-    for (const target of targets) {
-      const task = target.source;
-      if (task && "tile" in task && task.tile && live.has(task)) {
-        target.slot = makeSlot(task.box, task.tile, task.key);
-      }
-      if (task && "image" in task && rejected.has(task)) {
-        target.slot = void 0;
-        target.source = void 0;
-        fail(target.params, new Limit("Bitmap budget"));
-      }
-      if (task && "failure" in task && task.failure) fail(target.params, task.failure);
-      if (tileFor(target)) count++;
-    }
-    if (!count || atomic && issues.length) return native(issues[0]?.reason ?? "empty");
-    let rendered = 0;
-    if (!signal.aborted) for (const task of pending) {
-      if (!task.tile) continue;
-      rendered++;
-      if (!live.has(task) && task.key !== void 0) cache(task.key, task.tile);
-    }
-    const { option: applied, datasets } = applyTiles(option, series, targets, materialized);
-    const result = { mode: "html", rendered, reused: count - rendered };
-    if (issues.length) result.issues = issues;
-    return { option: applied, targets, datasets, result };
+      result: { mode: "native", rendered: 0, reused: 0, reason: "disabled" }
+    };
+    let rows;
+    const batch = await engine.render((fail) => {
+      rows = collect2(option, rules, fail, options.overflowStrategy === "priority", ticks);
+      return rows.targets;
+    }, signal, reserved);
+    const applied = rows && batch.result.mode === "html" ? applyTiles(option, rows.series, batch.targets, rows.materialized) : original;
+    return { ...batch, ...applied };
   }
   function submit(option, rules, opts) {
     const task = runSubmit(option, rules, opts);
@@ -1322,12 +1622,12 @@ function createHtmlLabels(chart, options = {}) {
           if (signal.aborted || chart.isDisposed?.() || disposed) {
             return { mode: "cancelled", rendered: 0, reused: 0 };
           }
-          const update = applyComponents(option, batch.targets, tickPatches, ticks);
-          if (tickPatches.length || update.patches.length) {
-            chart.setOption(axisPatch(update.next, axes), { silent: true });
+          const update2 = applyComponents(option, batch.targets, tickPatches, ticks);
+          if (tickPatches.length || update2.patches.length) {
+            chart.setOption(axisPatch(update2.next, axes), { silent: true });
             overlay.commit([...slots, ...liveItems(batch.targets)]);
           }
-          tickPatches = update.patches;
+          tickPatches = update2.patches;
           previousComponents = [...patches, ...tickPatches];
           return batch.result;
         });
@@ -1382,7 +1682,7 @@ function createHtmlLabels(chart, options = {}) {
       if (disposed) throw new Error("Disposed");
       return overlay.getDataURL(opts);
     },
-    getCacheStats: () => ({ entries: lru.size, bytes }),
+    getCacheStats: engine.stats,
     dispose() {
       disposed = true;
       watcher?.stop();
@@ -1390,9 +1690,9 @@ function createHtmlLabels(chart, options = {}) {
       overlay.dispose();
       last = void 0;
       previousComponents = [];
-      fontSet?.removeEventListener("loadingdone", invalidate);
-      fontSet?.removeEventListener("loadingerror", invalidate);
-      clearCache();
+      active?.abort();
+      staged = void 0;
+      engine.dispose();
     }
   };
 }
