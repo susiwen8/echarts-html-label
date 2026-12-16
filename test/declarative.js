@@ -17,7 +17,13 @@ const option={animation:false,xAxis:{type:'category',data:['A','B','C','D']},yAx
   dataZoom:[{type:'inside',xAxisIndex:0}],
   series:[{id:'sales',type:'bar',label,selectedMode:'multiple',data:[10,30,40,55]}]};
 const images=c=>c.getZr().storage.getDisplayList(true).filter(x=>x.type==='image'&&x.style.image);
-const sample=image=>image.style.image.getContext('2d').getImageData(8,8,1,1).data.slice(0,3).join();
+// Sample the empty right edge of the 62px card. At DPR 1 the first
+// few pixels on the left can contain antialiased text.
+function sample(image) {
+  const canvas=image.style.image;
+  return canvas.getContext('2d').getImageData(Math.floor(canvas.width*0.87),
+    Math.floor(canvas.height/2),1,1).data.slice(0,3).join();
+}
 const normal='196,20,71';
 async function check(){
   echarts.use([install,install]);
@@ -31,7 +37,9 @@ async function check(){
       return;
     }
     assert(returned===undefined && chart.setOption===original && first.rendered===4,'native setOption, one registration '+JSON.stringify(first));
-    assert(calls.length===4 && images(chart).length===4 && images(chart).every(el=>sample(el)===normal),'four native bitmap labels');
+    const pixels=images(chart).map(sample);
+    assert(calls.length===4 && pixels.length===4 && pixels.every(rgb=>rgb===normal),
+      'four native bitmap labels '+JSON.stringify({calls:calls.length,pixels}));
     assert(chart.getOption().series[0].label.formatter==='native {c}' && !option.series[0].label.rich,'native configuration intact');
     const png=new Image();png.src=chart.getDataURL({pixelRatio:2});await png.decode();
     const canvas=document.createElement('canvas');canvas.width=png.width;canvas.height=png.height;
