@@ -148,7 +148,8 @@ async function checkDemo(browser) {
     await page.locator('#richMode').click();
     await page.waitForSelector('#status[data-mode=native]');
     await page.locator('#examples a[href="#bar"]').click();
-    await page.waitForFunction(()=>document.getElementById('patch').disabled===false
+    await page.waitForFunction(()=>document.querySelector('#examples [aria-current]')?.hash==='#bar'
+      && !document.getElementById('patch').disabled && !document.getElementById('save').disabled
       && document.querySelector('#status').dataset.mode==='native');
     assert.match(await line.textContent(),/柱状图配置/);
     await page.locator('#cssMode').click();

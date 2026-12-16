@@ -615,7 +615,7 @@ async function update(patch = false) {
       ? '当前浏览器不支持 HTML-in-Canvas，已使用原生标签。'
       : html && !active ? 'HTML 标签绘制失败（' + result.reason + '），已回退到原生标签。'
       : result.issues?.length ? '有 ' + result.issues.length + ' 个标签使用原生文字。' : '';
-    button('patch').disabled = false;
+    button('patch').disabled = type !== 'bar';
     button('save').disabled = false;
   } catch (error) {
     if (job !== revision) return;
