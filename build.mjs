@@ -12,9 +12,9 @@ copyFileSync('dist/index.d.ts','dist/index.d.cts');
 
 for (const name of ['templates','viewport']) {
   const inputs = {...bundle,entryPoints:['src/'+name+'.ts']};
-  buildSync({...inputs,format:'cjs',outfile:'dist/'+name+'.cjs'});
+  buildSync({...inputs,packages:'external',format:'cjs',outfile:'dist/'+name+'.cjs'});
   const globalName = name === 'templates' ? 'EChartsLabelTemplates' : 'EChartsViewportLabels';
-  buildSync({...inputs,format:'iife',globalName,outfile:'dist/'+name+'.global.js'});
+  buildSync({...inputs,alias:{'echarts/core':'./examples/echarts-global.js'},format:'iife',globalName,outfile:'dist/'+name+'.global.js'});
   copyFileSync('dist/'+name+'.d.ts','dist/'+name+'.d.cts');
 }
 

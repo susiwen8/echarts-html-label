@@ -74,14 +74,13 @@ async function check() {
     const broken = await labels.setOption(option,{render:reactLabel(p=>p.dataIndex===1?<Bad/>:<span>ok</span>)});
     function Bad():never { throw Error('expected failure'); }
     assert(broken.rendered===2 && broken.issues?.[0].dataIndex===1 && noDom(),'failed React sibling isolated');
-    const conflict = await labels.setOption(option,{interactive:true,render:renderers.vue});
-    assert(conflict.reason==='error' && noDom(),'component overlay rejected');
     chart.setOption({animation:false,xAxis:{min:0,max:100},yAxis:{min:0,max:100},
       series:{type:'scatter',data:[[20,40],[50,55],[80,70]]}},true);
     const view=createViewportLabels(chart,{width:90,height:30,render:reactLabel(p=><span>{p.x}</span>)});
     try {
       const stats=await view.whenReady();
-      assert(stats.rendered===3 && (await view.refresh()).reused===3,'atlas with React');
+      assert(stats.rendered===3 && (await view.refresh()).reused===3 && noDom()
+        && !document.querySelector('[data-ehl-viewport]'),'React atlas without extra canvas');
     } finally { view.dispose(); }
     assert(noDom() && !document.querySelector('[data-ehl-viewport]'),'cleanup');
   } finally { labels.dispose(); chart.dispose(); }

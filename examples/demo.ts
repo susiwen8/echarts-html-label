@@ -15,7 +15,7 @@ const supported = supportsHtmlLabels();
 const examples = {
   bar: ['柱状图', '各渠道新增用户', '单位为人', '悬停或点击柱子查看标签状态。更新首项时，只重绘该项的四种状态。'],
   pie: ['环形图', '新增用户来源', '占比', '每个标签显示渠道和用户占比，连接线与避让由 ECharts 计算。'],
-  interactive: ['交互图', '渠道转化明细', '访问量 × 转化率', '点击详情或用 Tab 和 Enter 打开明细。可拖选卡片文字，拖动下方滑块查看数值刻度和标签如何更新。'],
+  interactive: ['交互图', '渠道转化明细', '访问量 × 转化率', '点击散点查看渠道明细，拖动下方滑块观察横轴刻度和标签变化。'],
   components: ['组合图', '渠道目标达成情况', '单位为人', '标题、图例、横轴和两种标注都由 HTML 绘制。点击图例可以隐藏或显示曲线。'],
   scatter: ['散点图', '渠道转化表现', '访问量 × 转化率', '横轴为访问人数，纵轴为转化率。气泡大小表示新增人数。']
 };
@@ -139,6 +139,7 @@ function interactiveOption(items: Channel[]): EChartsOption {
     }],
     series: [{
       type: 'scatter', symbolSize: compact ? 12 : 18,
+      labelLayout: { hideOverlap: true },
       label: { show: true, position: 'top', distance: 7, formatter: '{b}', color: '#394967' },
       data: items.map(item => ({
         name: item.name, value: [item.visits, item.rate, item.users],
@@ -148,36 +149,23 @@ function interactiveOption(items: Channel[]): EChartsOption {
   };
 }
 
-const liveCard: LabelRenderer = ({ name, value, dataIndex }) => {
-  const [visits, rate, users] = value as number[];
-  const card = document.createElement('div');
-  card.className = 'live-card';
+const channelTile: LabelRenderer = ({ name, dataIndex }) => {
+  const card = document.createElement('span');
+  card.className = 'channel-tile';
   card.style.setProperty('--channel', colors[dataIndex]);
-  const text = document.createElement('span');
-  text.textContent = name;
-  const detail = document.createElement('button');
-  detail.type = 'button';
-  detail.textContent = '详情';
-  detail.setAttribute('aria-label', name + '详情');
-  detail.setAttribute('aria-controls', 'detail');
-  detail.onclick = () => {
-    $('detail').textContent = name + '　访问 ' + visits.toLocaleString('en-US') + ' 人，新增 '
-      + users + ' 人，转化率 ' + rate.toFixed(2) + '%';
-  };
-  card.append(text, detail);
+  card.textContent = name;
   return card;
 };
 
+chart.on('click', 'series.scatter', params => {
+  if (currentChart() !== 'interactive') return;
+  const [visits, rate, users] = params.value as number[];
+  $('detail').textContent = params.name + '　访问 ' + visits.toLocaleString('en-US') + ' 人，新增 '
+    + users + ' 人，转化率 ' + rate.toFixed(2) + '%';
+});
+
 const interactiveRules: LabelRule[] = [
-  {
-    interactive: true, observeSize: true, render: liveCard, cache: 'auto',
-    priority: p => (p.value as number[])[2],
-    anchor: p => {
-      const [x, y] = chart.convertToPixel({ seriesIndex: p.seriesIndex }, (p.value as number[]).slice(0, 2));
-      return [x, y];
-    },
-    layout: { gap: 5, padding: 6, maxShift: 108 }
-  },
+  { render: channelTile, cache: 'auto' },
   {
     target: 'xAxis', ticks: 'auto', key: p => String(p.value),
     render: p => {
@@ -586,9 +574,9 @@ async function update(patch = false) {
     if (link.hash === '#' + type) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
-  $('detail').hidden = type !== 'interactive' || !html;
-  $('detail').textContent = '点击标签中的「详情」查看渠道数据';
-  $('chart').setAttribute('role', type === 'interactive' && html ? 'group' : 'img');
+  $('detail').hidden = type !== 'interactive';
+  $('detail').textContent = '点击散点查看渠道数据';
+  $('chart').setAttribute('role', 'img');
   $('chart').setAttribute('aria-label', title);
   button('change').hidden = series;
   button('patch').hidden = type !== 'bar';
@@ -601,8 +589,6 @@ async function update(patch = false) {
     const result = await renderExample(type,patch);
     if (job !== revision || result.mode === 'cancelled') return;
     const active = result.mode === 'html';
-    $('detail').hidden = type !== 'interactive' || !active;
-    if (type === 'interactive' && !active) $('note').textContent = '当前使用原生文字标签。拖动滑块可缩放横轴。';
     button('cssMode').setAttribute('aria-pressed', String(active));
     button('richMode').setAttribute('aria-pressed', String(!active));
     $('status').dataset.mode = result.mode;
@@ -638,7 +624,7 @@ button('save').onclick = async () => {
   if (job !== revision) return;
   const link = document.createElement('a');
   link.download = 'echarts-' + currentChart() + '-' + (html ? 'html' : 'rich') + '-3x.png';
-  link.href = (labels ?? chart).getDataURL({ type: 'png', pixelRatio: 3, backgroundColor: '#fff' });
+  link.href = chart.getDataURL({ type: 'png', pixelRatio: 3, backgroundColor: '#fff' });
   link.click();
 };
 window.addEventListener('hashchange', () => update());

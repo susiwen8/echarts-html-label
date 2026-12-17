@@ -24,6 +24,9 @@ var EChartsViewportLabels = (() => {
     createViewportLabels: () => createViewportLabels
   });
 
+  // examples/echarts-global.js
+  var graphic = globalThis.echarts.graphic;
+
   // src/selection.ts
   function selectPoints(frame, options, limit) {
     const { data, x, y, width, height } = frame;
@@ -381,9 +384,12 @@ var EChartsViewportLabels = (() => {
     const sprites = atlas(doc, w, h, capacity);
     const pool = [];
     const zr = chart.getZr?.();
-    const root = zr?.painter?.getViewportRoot?.();
-    const enabled = !!(doc?.body && root && root.tagName !== "CANVAS" && zr?.painter.getType() === "canvas" && chart.renderToCanvas && context(doc));
-    let layer;
+    const enabled = !!(doc?.body && zr?.painter?.getType?.() === "canvas" && typeof zr.add === "function" && typeof zr.remove === "function" && context(doc));
+    let group;
+    function detach() {
+      if (group && !chart.isDisposed?.()) zr.remove(group);
+      group = void 0;
+    }
     let current;
     let active;
     let pending;
@@ -398,38 +404,25 @@ var EChartsViewportLabels = (() => {
         failed: 0,
         compact: false,
         ...sprites.stats(),
-        layerBytes: 0,
         elapsedMs: 0
       };
     }
     let stats = initial();
-    let painted = [];
-    function draw(ctx, item, tile) {
-      ctx.drawImage(tile.image, tile.sx, tile.sy, w, h, item.left, item.top, width, height);
-    }
     async function update(frame, signal) {
       const start = performance.now();
       const { visible, winners } = selectPoints(frame, options, limit);
       const compact = !!options.compact && visible > limit;
       const render = compact ? options.compact : options.render;
       const next = { ...initial(), mode: "html", visible, compact, selected: winners.length };
-      if (!layer) {
-        layer = doc.createElement("canvas");
-        layer.setAttribute("data-ehl-viewport", "");
-        layer.setAttribute("aria-hidden", "true");
-        layer.style.cssText = "position:absolute;inset:0;pointer-events:none;width:100%;height:100%;z-index:1";
-        root.append(layer);
+      detach();
+      const nextGroup = new graphic.Group({ silent: true });
+      function draw(item, tile) {
+        nextGroup.add(new graphic.Image({
+          silent: true,
+          z: 100,
+          style: { image: tile.image, sx: tile.sx, sy: tile.sy, sWidth: w, sHeight: h, x: item.left, y: item.top, width, height }
+        }));
       }
-      const lw = Math.ceil(frame.width * ratio), lh = Math.ceil(frame.height * ratio);
-      if (layer.width !== lw || layer.height !== lh) {
-        layer.width = lw;
-        layer.height = lh;
-      }
-      next.layerBytes = lw * lh * 4;
-      const ctx = layer.getContext("2d");
-      ctx.setTransform(lw / frame.width, 0, 0, lh / frame.height, 0, 0);
-      ctx.clearRect(0, 0, frame.width, frame.height);
-      painted = [];
       const tasks = /* @__PURE__ */ new Map();
       const missing = [];
       for (const item of winners) {
@@ -439,9 +432,7 @@ var EChartsViewportLabels = (() => {
           const key = JSON.stringify([compact, id]);
           const tile = sprites.get(key);
           if (tile) {
-            draw(ctx, item, tile);
-            painted.push({ item, key });
-            next.reused++;
+            draw(item, tile);
             continue;
           }
           if (!tasks.has(key)) {
@@ -482,10 +473,8 @@ var EChartsViewportLabels = (() => {
               next.error ?? (next.error = task.failure);
               continue;
             }
-            draw(ctx, entry.item, task.tile);
-            painted.push(entry);
+            draw(entry.item, task.tile);
           }
-          next.reused = painted.length - next.rendered;
         } finally {
           for (const { box } of batch) {
             box.remove();
@@ -494,14 +483,19 @@ var EChartsViewportLabels = (() => {
           }
         }
       }
+      if (signal.aborted || disposed || chart.isDisposed?.()) return;
+      next.reused = nextGroup.childCount() - next.rendered;
+      if (nextGroup.childCount()) {
+        group = nextGroup;
+        zr.add(group);
+        zr.refreshImmediately(true);
+      }
       stats = { ...next, ...sprites.stats(), elapsedMs: performance.now() - start };
     }
     function reset(error) {
       active?.abort();
       current = pending = void 0;
-      layer?.remove();
-      layer = void 0;
-      painted = [];
+      detach();
       stats = { ...initial(), error };
     }
     function refresh() {
@@ -532,29 +526,12 @@ var EChartsViewportLabels = (() => {
         if (pending === job) return { ...stats };
       }
     }
-    function getDataURL(opts = {}) {
-      if (disposed || chart.isDisposed?.()) throw new Error("Disposed");
-      if (!current || !layer) return chart.getDataURL(opts);
-      const base = chart.renderToCanvas(opts);
-      const canvas = doc.createElement("canvas");
-      canvas.width = base.width;
-      canvas.height = base.height;
-      const ctx = canvas.getContext("2d");
-      ctx.drawImage(base, 0, 0);
-      ctx.scale(base.width / current.width, base.height / current.height);
-      for (const { key, item } of painted) {
-        const tile = sprites.get(key);
-        if (tile) draw(ctx, item, tile);
-      }
-      return canvas.toDataURL("image/" + (opts.type ?? "png"));
-    }
     if (enabled) {
       zr.on("rendered", refresh);
       refresh();
     }
     return {
       whenReady,
-      getDataURL,
       getStats: () => ({ ...stats }),
       refresh() {
         current = void 0;

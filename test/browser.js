@@ -147,66 +147,21 @@ async function browserTest() {
       'vertical categories with per-label fallback');
 
     const frame=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-    const liveOption={animation:false,xAxis:{min:0,max:10},yAxis:{min:0,max:10},
-      dataZoom:[{type:'inside',xAxisIndex:0}],series:[{type:'scatter',itemStyle:{opacity:1},
-        data:[[4,4],[4,4],[8,8]],label:{show:true,position:'top'}}]};
-    const live = {interactive:true,layout:{gap:6,maxShift:65},cache:'auto',priority:p=>p.dataIndex,render:p=>{
-      const b=document.createElement('button');
-      b.dataset.row=p.dataIndex;
-      b.style.cssText='width:86px;height:26px;border:0;padding:0;background:rgb(211,40,50);color:white';
-      b.textContent='Open '+p.dataIndex;
-      b.onclick=()=>b.dataset.clicked='true';
-      return b;
-    }};
-    const buttons=()=>Array.from(el.querySelectorAll('[data-ehl-layer] button'));
-    const row=i=>el.querySelector('[data-ehl-layer] button[data-row="'+i+'"]');
-    const rect=i=>row(i).getBoundingClientRect();
-    const starting=api.setOption(liveOption,live,{notMerge:true,lazyUpdate:true});
+    // Older JavaScript callers may still pass retired options. They cannot opt into mounting.
+    const nodes=[];
+    const snapshots={interactive:true,observeSize:true,layout:true,anchor:()=>{throw Error('unexpected anchor')},
+      key:()=> 'shared-button',render:()=>{
+        const button=document.createElement('button');
+        button.textContent='Snapshot';
+        nodes.push(button);
+        return button;
+      }};
+    const starting=api.setOption(option,snapshots,{notMerge:true});
     await api.whenReady();
-    assert(buttons().length===3,'whenReady waits for live commit');
-    const start=await starting;
-    assert(start.rendered===3 && buttons().length===3,'live HTML buttons');
-    assert(rect(0).bottom+5<rect(1).top,'priority placement and gap');
-    const original=row(0);
-    const at=rect(0);
-    assert(document.elementFromPoint(at.x+10,at.y+10)===original,'native hit target');
-    original.click(); original.focus();
-    const again=await api.setOption(liveOption,live);
-    assert(again.reused===3 && row(0)===original && original.dataset.clicked==='true'
-      && document.activeElement===original,'live reuse preserves listeners and focus');
-    const exportImage=new Image();
-    exportImage.src=api.getDataURL({type:'png',pixelRatio:3,backgroundColor:'#fff'});
-    await exportImage.decode();
-    ctx.drawImage(exportImage,0,0);
-    const px=ctx.getImageData(Math.floor((at.x+5)*3),Math.floor((at.y+4)*3),1,1).data;
-    assert(exportImage.width===2070 && px[0]===211 && px[1]===40 && px[2]===50,'live export at displaced position');
-    ec.resize({width:520});await frame();
-    assert(rect(0).x<at.x-20 && rect(0).right<=520,'follow resize');
-    ec.dispatchAction({type:'dataZoom',start:0,end:60});await frame();
-    assert(buttons().length===2 && !row(2),'zoom removes stale click targets');
-    ec.dispatchAction({type:'dataZoom',start:0,end:100});await frame();
-    assert(buttons().length===3,'zoom restores targets');
-    await api.setOption(liveOption,{...live,layout:{maxShift:0}});
-    assert(!row(0) && !!row(1),'higher priority label wins');
-    await api.setOption(liveOption,[]);
-    assert(!el.querySelector('[data-ehl-layer]') && !original.isConnected,'native mode unmounts live layer');
-    ec.resize({width:690});
-    const linkRule={interactive:true,observeSize:true,render:p=>{
-      const a=document.createElement('a');
-      a.href='#item-'+p.dataIndex;
-      a.textContent=p.name || 'Link';
-      a.onclick=e=>{e.preventDefault();a.dataset.followed='yes'};
-      return a;
-    }};
-    await api.setOption(liveOption,linkRule,{notMerge:true});
-    const link=el.querySelector('[data-ehl-layer] a');
-    link.click();
-    assert(link.hash==='#item-0' && link.dataset.followed==='yes','links keep href and native listeners');
-    link.focus();
-    const oldWidth=link.parentNode.offsetWidth;
-    link.textContent='Longer content after loading';
-    await frame();await frame();
-    assert(link.parentNode.offsetWidth>oldWidth && document.activeElement===link,'resize without losing focus');
+    assert(images().length===2 && nodes.length===1 && !nodes[0].isConnected
+      && !el.querySelector('button,[data-ehl-layer]'),'only bitmap snapshots survive whenReady');
+    assert((await starting).rendered===1 && (await api.setOption(option,snapshots)).reused===2
+      && nodes.length===1 && !('getDataURL' in api),'shared snapshot cache without mounted nodes');
     const valuesSeen=[];
     const ticks={target:'xAxis',ticks:'auto',render:p=>{valuesSeen.push(p.value);return String(p.value)+'%' }};
     const numeric={animation:false,xAxis:{type:'value',min:0,max:100,interval:20},yAxis:{max:10},
@@ -219,10 +174,8 @@ async function browserTest() {
       && ec.getOption().dataZoom[0].start===20,'numeric zoom without update loop');
     await api.setOption(numeric,[]);
     assert(images().length===0 && !ec.getOption().xAxis[0].axisLabel.formatter,'restore numeric axis');
-    await api.setOption(liveOption,{...live,key:()=>1},{notMerge:true});
-    assert(new Set(buttons().map(b=>b.dataset.row)).size===3,'live DOM never shared by equal bitmap keys');
     api.dispose();
-    assert(!el.querySelector('[data-ehl-layer]') && !ec.isDisposed(),'dispose detaches DOM without disposing chart');
+    assert(!el.querySelector('[data-ehl-layer]') && !ec.isDisposed(),'controller disposal keeps chart usable');
     api=createHtmlLabels(ec,{pixelRatio:3});
 
     let renders=0;
@@ -247,6 +200,8 @@ async function browserTest() {
     const points=Array.from({length:10000},(_,i)=>[i,i%97]);
     ec.setOption({animation:false,xAxis:{min:0,max:10000},yAxis:{min:0,max:100},
       dataZoom:[{type:'inside',xAxisIndex:0}],series:{type:'scatter',progressive:0,data:points}},true);
+    const canvases=el.querySelectorAll('canvas').length;
+    const atlasImages=()=>images().filter(x=>x.style.sWidth && x.style.sHeight);
     const seen=[];
     const view=EChartsViewportLabels.createViewportLabels(ec,{width:60,height:22,maxLabels:12,
       maxCacheEntries:13,pixelRatio:2,priority:p=>p.dataIndex===8504?1:0,render:p=>T.badge(p.dataIndex),
@@ -260,14 +215,16 @@ async function browserTest() {
     ec.dispatchAction({type:'dataZoom',start:80,end:100});
     const zoomed=await view.whenReady();
     assert(zoomed.visible===2000 && !zoomed.failed && seen.at(-1)>=8000 && zoomed.entries===13,'latest viewport, raw indices and eviction');
-    const layer=el.querySelector('[data-ehl-viewport]');
-    const pixels=layer.getContext('2d').getImageData(0,0,layer.width,layer.height).data;
-    const red=pixels.findIndex((v,i)=>i%4===0 && v===255 && pixels[i+1]===17 && pixels[i+3]===255);
-    assert(red>=0,'visible atlas pixel');
-    const picture=new Image();picture.src=view.getDataURL({pixelRatio:2});await picture.decode();
-    out.width=picture.width;out.height=picture.height;ctx.drawImage(picture,0,0);
-    const pos=Math.floor(red/4);
-    assert(picture.width===layer.width && ctx.getImageData(pos%layer.width,Math.floor(pos/layer.width),1,1).data.slice(0,3).join()==='255,17,0','viewport export');
+    assert(el.querySelectorAll('canvas').length===canvases && !el.querySelector('[data-ehl-viewport]')
+      && atlasImages().length===zoomed.selected && atlasImages().every(x=>x.silent)
+      && !('getDataURL' in view) && !('layerBytes' in zoomed),'atlas uses native display list without extra canvas');
+    for (const pixelRatio of [2,3]) {
+      const picture=new Image();picture.src=ec.getDataURL({pixelRatio});await picture.decode();
+      out.width=picture.width;out.height=picture.height;ctx.drawImage(picture,0,0);
+      const pixels=ctx.getImageData(0,0,out.width,out.height).data;
+      const red=pixels.findIndex((v,i)=>i%4===0 && v===255 && pixels[i+1]===17 && pixels[i+2]===0 && pixels[i+3]===255);
+      assert(picture.width===ec.getWidth()*pixelRatio && red>=0,pixelRatio+'x chart export contains atlas pixels');
+    }
     ec.dispatchAction({type:'dataZoom',startValue:8500,endValue:8508});
     const detail=await view.whenReady();
     assert(!detail.compact && detail.visible===9 && detail.rendered>0,'detail level after zoom');
@@ -277,7 +234,7 @@ async function browserTest() {
     const editedView=await view.whenReady();
     assert(editedView.visible===9 && editedView.rendered===1 && editedView.reused>0,'viewport incremental edit '+JSON.stringify(editedView));
     view.clearCache();
-    assert(view.getStats().atlasBytes===0,'release atlas');
+    assert(view.getStats().atlasBytes===0 && !atlasImages().length,'release atlas and remove chart images');
     const work=view.refresh();view.dispose();await work.catch(()=>{});
     assert(!el.querySelector('[data-ehl-viewport]') && !document.querySelector('canvas[data-echarts-html-label]'),'viewport cleanup');
     const bad=EChartsViewportLabels.createViewportLabels(ec,{width:40,height:20,priority(){throw Error('bad score')},render:()=>''});
@@ -287,6 +244,7 @@ async function browserTest() {
     const sharedTiles=await duplicate.whenReady();
     assert(sharedTiles.rendered===1 && sharedTiles.reused>0,'viewport duplicate keys share one atlas cell');
     duplicate.dispose();
+    assert(!atlasImages().length,'dispose removes all atlas images');
     ec.dispose();init('svg');
     assert((await api.setOption(option,rule)).reason==='unsupported' && !!el.querySelector('svg'),'SVG fallback');
     assert(!document.querySelector('canvas[data-echarts-html-label]'),'temporary canvas cleanup');

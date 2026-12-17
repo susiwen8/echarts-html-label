@@ -213,7 +213,7 @@ function update(model, api) {
         return;
     }
     if (!session) {
-        session = { engine: createEngine(api, {}), previous: new WeakMap(), undo: [] };
+        session = { engine: createEngine(api, {}, 'declarative'), previous: new WeakMap(), undo: [] };
         sessions.set(zr, session);
     }
     const owner = session;

@@ -1,4 +1,4 @@
-import type { Chart, ImageOptions, LabelContent } from './index.js';
+import type { Chart, LabelContent } from './index.js';
 export interface Point {
     /** Original index before dataZoom filtering. */
     dataIndex: number;
@@ -33,14 +33,12 @@ export interface ViewportStats {
     compact: boolean;
     entries: number;
     atlasBytes: number;
-    layerBytes: number;
     elapsedMs: number;
     error?: unknown;
 }
 /** Attach after chart.setOption. This controller never writes to the series or zoom. */
 export declare function createViewportLabels(chart: Chart, options: ViewportOptions): {
     whenReady: () => Promise<ViewportStats>;
-    getDataURL: (opts?: ImageOptions) => string;
     getStats: () => ViewportStats;
     refresh(): Promise<ViewportStats>;
     clearCache(): void;

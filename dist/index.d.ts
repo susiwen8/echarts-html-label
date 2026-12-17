@@ -1,22 +1,9 @@
 import type { LabelComponent } from './component.js';
 export type { LabelComponent } from './component.js';
-export interface LayoutOptions {
-    /** Distances in CSS pixels. */
-    gap?: number;
-    padding?: number;
-    maxShift?: number;
-}
-export interface ImageOptions {
-    type?: 'png' | 'jpeg';
-    pixelRatio?: number;
-    backgroundColor?: string;
-}
 /** Structural types let the same package work with echarts/core and full builds. */
 export interface Chart {
     setOption(option: any, opts?: any): void;
     isDisposed?(): boolean;
-    renderToCanvas?(opts?: any): HTMLCanvasElement;
-    getDataURL?(opts?: any): string;
     getDom?(): HTMLElement;
     getZr?(): {
         painter?: {
@@ -66,14 +53,6 @@ export interface LabelRule {
     target?: LabelTarget;
     /** Read numeric ticks from the chart after its initial layout and on zoom. */
     ticks?: 'auto';
-    /** Keep an individual live subtree for pointer, keyboard and selection events. */
-    interactive?: boolean;
-    /** Follow intrinsic size changes in the live overlay. */
-    observeSize?: boolean;
-    /** Opt into bounded, priority-based placement in chart coordinates. */
-    layout?: boolean | LayoutOptions;
-    /** Optional point in chart CSS pixels to reserve and connect to displaced cards. */
-    anchor?(params: LabelParams): readonly [number, number] | null;
     componentIndex?: number;
     seriesIndex?: number;
     width?: number;
@@ -134,7 +113,6 @@ export declare function createHtmlLabels(chart: Chart, options?: Options): {
     updateData: (patches: readonly DataPatch[], opts?: UpdateOptions) => Promise<Result>;
     clearCache: () => void;
     whenReady(): Promise<void>;
-    getDataURL(opts?: ImageOptions): string;
     getCacheStats: () => {
         entries: number;
         bytes: number;

@@ -65,25 +65,26 @@ async function checkDemo(browser) {
     console.log('PASS component demo first repeat and TypeScript source');
     await page.locator('#toggleSource').click();
     await page.locator('a[href="#interactive"]').click();
-    const card = page.locator('.live-card').filter({hasText:'自然搜索'});
-    const button = card.locator('button');
-    await button.click();
-    assert.match(await page.locator('#detail').textContent(), /自然搜索/);
-    const next = page.locator('.live-card').filter({hasText:'内容推荐'}).locator('button');
-    await next.focus();
-    await page.keyboard.press('Enter');
-    assert.match(await page.locator('#detail').textContent(), /内容推荐/);
-    const box = await card.locator('span').boundingBox();
-    await page.mouse.move(box.x+1,box.y+box.height/2);
-    await page.mouse.down();
-    await page.mouse.move(box.x+box.width-1,box.y+box.height/2,{steps:10});
-    await page.mouse.up();
-    assert.ok(await page.evaluate(()=>getSelection().toString().length>0),'real drag selection');
-    await page.locator('#richMode').click();
-    await page.waitForSelector('[data-ehl-layer]',{state:'detached'});
-    console.log('PASS pointer, keyboard, text selection and live demo teardown');
+    await page.waitForFunction(()=>document.querySelector('#examples [aria-current]')?.hash==='#interactive'
+      && !document.getElementById('save').disabled);
+    for (const mode of ['html','native']) {
+      await page.waitForSelector('#status[data-mode='+mode+']');
+      const point=await page.evaluate(()=>{
+        const root=document.getElementById('chart');
+        const chart=echarts.getInstanceByDom(root);
+        const row=chart.getOption().series[0].data[0];
+        const [x,y]=chart.convertToPixel({seriesIndex:0},row.value.slice(0,2));
+        return {x,y,name:row.name};
+      });
+      await page.locator('#chart').click({position:{x:point.x,y:point.y}});
+      await page.waitForFunction(name=>document.querySelector('#detail').textContent.includes(name),point.name);
+      assert.equal(await page.locator('#chart button,[data-ehl-layer],.channel-tile').count(),0);
+      if (mode==='html') await page.locator('#richMode').click();
+    }
+    console.log('PASS native scatter click in both label modes without mounted controls');
     await page.locator('a[href="benchmark.html"]').click();
-    await page.waitForSelector('[data-ehl-viewport]');
+    await page.waitForFunction(()=>Number(document.querySelectorAll('#readings b')[1]?.textContent)>0);
+    assert.equal(await page.locator('[data-ehl-viewport]').count(),0);
     assert.equal(await page.locator('#gallery button').count(),10);
     await page.locator('#gallery button').filter({hasText:'sparkline'}).evaluate(button=>{
       button.click();
@@ -136,10 +137,10 @@ async function checkDemo(browser) {
         && !document.getElementById('save').disabled,id);
       const info=await page.evaluate(chart=>[
         document.getElementById('status').dataset.mode,document.getElementById('notice').textContent,
-        document.documentElement.scrollWidth<=innerWidth,!!document.querySelector('[data-ehl-layer]'),
+        document.documentElement.scrollWidth<=innerWidth,!!document.querySelector('[data-ehl-layer],[data-ehl-viewport]'),
         chart===echarts.getInstanceByDom(document.getElementById('chart'))
       ],instance);
-      assert.deepEqual(info,['html','',true,id==='#interactive',true],id+' '+JSON.stringify(info));
+      assert.deepEqual(info,['html','',true,false,true],id+' '+JSON.stringify(info));
       console.log('PASS gallery',id,await stats.textContent());
     }
     await page.locator('#toggleSource').click();

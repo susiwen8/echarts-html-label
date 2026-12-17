@@ -35,7 +35,7 @@ const options = {
     __VUE_PROD_DEVTOOLS__:'false',__VUE_PROD_HYDRATION_MISMATCH_DETAILS__:'false'}
 };
 await build({...options,entryPoints:['examples/frameworks/main.ts'],outfile:'examples/frameworks.js'});
-await build({...options,entryPoints:['test/frameworks.tsx'],outfile:'test/frameworks.js'});
+await build({...options,alias:{'echarts/core':'./examples/echarts-global.js'},entryPoints:['test/frameworks.tsx'],outfile:'test/frameworks.js'});
 const sources = Object.fromEntries(['labels.tsx','Sales.vue','Sales.tsx','Sales.svelte','main.ts']
   .map(file=>[file,readFileSync('examples/frameworks/'+file,'utf8')]));
 writeFileSync('examples/framework-sources.js','const exampleSources = '+JSON.stringify(sources)+';\n');

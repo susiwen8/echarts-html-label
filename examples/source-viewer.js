@@ -42,7 +42,7 @@
   function showChart() {
     if (file === 'demo.css') {
       const markers = { graph: '.ehl-person {', calendar: '.ehl-day {',
-        components: '.component-label {', interactive: '.live-card {' };
+        components: '.component-label {', interactive: '.channel-tile {' };
       const marker = markers[location.hash.slice(1)];
       locate(marker || (isSeries() ? '.ehl-tag {' : '.tile {'));
       return;
@@ -92,7 +92,7 @@
   if (chartButton) chartButton.onclick = showChart;
   if (shortcuts) document.getElementById('tileSource').onclick = () => locate(file.startsWith('benchmark.') ? 'const templates'
     : location.hash === '#graph' ? 'function person(' : location.hash === '#calendar' ? 'function day('
-    : isSeries() ? 'function render(' : location.hash === '#interactive' ? 'const liveCard'
+    : isSeries() ? 'function render(' : location.hash === '#interactive' ? 'const channelTile'
     : location.hash === '#components' ? 'const componentRenderer' : 'function tile(');
   if (shortcuts) document.getElementById('setupSource').onclick = () => locate(isSeries() ? 'const defaults = htmlLabel' : 'const rule');
   for (const mode of document.querySelectorAll('.framework-demo .modes button')) {

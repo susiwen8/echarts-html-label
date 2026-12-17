@@ -1,5 +1,5 @@
-import type { LabelRenderer } from 'echarts-html-label';
-import type { Point, ViewportOptions } from 'echarts-html-label/viewport';
+import type { createHtmlLabels, LabelRenderer, LabelRule } from 'echarts-html-label';
+import type { createViewportLabels, Point, ViewportOptions, ViewportStats } from 'echarts-html-label/viewport';
 import { vueLabel } from 'echarts-html-label/vue';
 import { reactLabel } from 'echarts-html-label/react';
 import { svelteLabel } from 'echarts-html-label/svelte';
@@ -18,3 +18,10 @@ vueLabel(Sales,()=>({value:'wrong'}));
 svelteLabel(S,()=>({}));
 // @ts-expect-error React cannot render this object
 reactLabel(()=>({wrong:true}));
+
+// Check the generated public declarations, including optional keys.
+type Absent<T extends never> = T;
+type RemovedRules = Absent<Extract<keyof LabelRule, 'interactive' | 'observeSize' | 'layout' | 'anchor'>>;
+type RemovedExports = Absent<Extract<keyof ReturnType<typeof createHtmlLabels>
+  | keyof ReturnType<typeof createViewportLabels>, 'getDataURL'>>;
+type RemovedStats = Absent<Extract<keyof ViewportStats, 'layerBytes'>>;

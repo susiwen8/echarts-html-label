@@ -1,7 +1,6 @@
 import { createEngine, tileFor, tokenStyle } from './engine.js';
 import { context, positive, reason } from './bitmap.js';
 import { axisPatch, numericRules, watchTicks } from './ticks.js';
-import { createOverlay } from './overlay.js';
 function record(v) {
     return v !== null && typeof v === 'object' && !Array.isArray(v) && !ArrayBuffer.isView(v);
 }
@@ -205,12 +204,6 @@ function collect(option, rules, fail, rank, ticks) {
         if (used.has(key))
             throw new TypeError('Duplicate rule for ' + key);
         used.add(key);
-        if (typeof rule.layout === 'object') {
-            for (const [name, value] of Object.entries(rule.layout)) {
-                if (!Number.isFinite(value) || value < 0)
-                    throw new RangeError('layout.' + name);
-            }
-        }
         if (rule.width !== undefined)
             positive(rule.width, 'width');
         if (rule.height !== undefined)
@@ -482,8 +475,7 @@ function createWriter(base, model, dataset, index) {
     };
 }
 export function createHtmlLabels(chart, options = {}) {
-    const overlay = createOverlay(chart);
-    const engine = createEngine(chart, options, overlay);
+    const engine = createEngine(chart, options, 'controller');
     let active;
     let latest;
     let disposed = false;
@@ -549,11 +541,7 @@ export function createHtmlLabels(chart, options = {}) {
             // A failed chart commit must not become the base of later patches.
             const axes = numericRules(option, list);
             const watch = axes.length && (prepared.result.mode === 'html' || prepared.result.reason === 'empty');
-            const needsGeometry = watch || prepared.targets.some(t => !!t.slot);
-            chart.setOption(next, needsGeometry && opts?.lazyUpdate ? { ...opts, lazyUpdate: false } : opts);
-            const liveItems = (targets) => targets.filter(t => t.slot).map(t => ({ ...t.slot, rule: t.rule, priority: t.priority, params: t.params }));
-            const slots = liveItems(prepared.targets);
-            overlay.commit(slots);
+            chart.setOption(next, watch && opts?.lazyUpdate ? { ...opts, lazyUpdate: false } : opts);
             last = { option, rules: list };
             previousDatasets = prepared.datasets;
             previousComponents = patches;
@@ -564,7 +552,7 @@ export function createHtmlLabels(chart, options = {}) {
                     const tile = tileFor(t);
                     if (!tile)
                         continue;
-                    tiles.add(t.slot?.tile ?? tile);
+                    tiles.add(tile);
                     rows.add([t.params.target, t.params.componentIndex, t.params.dataIndex].join('/'));
                 }
                 const reserved = { rows: rows.size, rendered: prepared.result.rendered,
@@ -578,7 +566,6 @@ export function createHtmlLabels(chart, options = {}) {
                     const update = applyComponents(option, batch.targets, tickPatches, ticks);
                     if (tickPatches.length || update.patches.length) {
                         chart.setOption(axisPatch(update.next, axes), { silent: true });
-                        overlay.commit([...slots, ...liveItems(batch.targets)]);
                     }
                     tickPatches = update.patches;
                     previousComponents = [...patches, ...tickPatches];
@@ -642,17 +629,11 @@ export function createHtmlLabels(chart, options = {}) {
                     return;
             }
         },
-        getDataURL(opts) {
-            if (disposed)
-                throw new Error('Disposed');
-            return overlay.getDataURL(opts);
-        },
         getCacheStats: engine.stats,
         dispose() {
             disposed = true;
             watcher?.stop();
             watcher = undefined;
-            overlay.dispose();
             last = undefined;
             previousComponents = [];
             active?.abort();
