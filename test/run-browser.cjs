@@ -200,7 +200,7 @@ async function checkDemo(browser) {
       && !document.getElementById('save').disabled, id);
     const series = () => page.evaluate(c => c.getOption().series.map(({data,links})=>({data,links})), instance);
     for (const [id,count,renderer,style] of [
-      ['people',9,'characterTile','cast-card'], ['stocks',20,'stockTile','stock-tile'], ['kpi',4,'metricTile','metric-card']
+      ['people',19,'characterTile','cast-card'], ['stocks',20,'stockTile','stock-tile'], ['kpi',4,'metricTile','metric-card']
     ]) {
       await page.locator('#examples a[href="#'+id+'"]').click();
       await ready(id);

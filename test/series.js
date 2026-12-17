@@ -41,7 +41,64 @@ function pixels(chart){
   }
   return count;
 }
+// Force overlapping auto-sized HTML cards at one coordinate. Inspect the
+// rendered screen rectangles, not just the engine's placement counters.
+async function checkLayout() {
+  const chart=echarts.init(document.getElementById('chart'));
+  const controller=EChartsHtmlLabel.createHtmlLabels(chart);
+  const data=[0,1,2].map(i=>({name:'point '+i,value:[2,2]}));
+  const render=p=>{
+    const d=document.createElement('div');
+    d.style.cssText='width:'+(52+8*p.dataIndex)+'px;height:22px;background:#c8176d';
+    d.textContent=p.name;
+    return d;
+  };
+  const htmlLayout={avoidOverlap:true,candidates:['current','bottom'],gap:6,priority:p=>p.dataIndex};
+  const option=label=>({...xy,animation:false,series:[{type:'scatter',symbolSize:14,data,
+    label:{position:'top',show:true,formatter:'{b}',...label}}]});
+  const hosts=()=>{
+    const s=chart.getModel().getSeriesByIndex(0).getData();
+    return data.map((_,i)=>s.getItemGraphicEl(i).getSymbolPath());
+  };
+  function verify(result) {
+    const list=hosts().map(h=>h.getTextContent());
+    if(native) {
+      check(!result.layout && !pixels(chart) && list.every(t=>!t.ignore),'native scatter changed');
+      return;
+    }
+    check(result.layout?.moved===1 && result.layout.hidden===1,'collision count '+JSON.stringify(result));
+    check(list[0].ignore && !list[1].ignore && !list[2].ignore,'collision priority');
+    const [lower,upper]=list.slice(1).map(text=>{
+      const transform=text.getComputedTransform();
+      const rect=text.getBoundingRect().clone();
+      rect.applyTransform(transform);
+      return rect;
+    });
+    check(upper.y+upper.height+5.99<=lower.y && upper.width>=68 && pixels(chart)>0,
+      'overlap after layout '+JSON.stringify([lower,upper]));
+  }
+  try {
+    chart.setOption(option(htmlLabel({htmlFormatter:render,htmlLayout,htmlCache:'auto'})));
+    verify(await whenHtmlLabelsReady(chart));
+    chart.resize({width:520});
+    verify(await whenHtmlLabelsReady(chart));
+    chart.setOption(option({renderMode:'native'}));
+    await whenHtmlLabelsReady(chart);
+    check(hosts().every(h=>!h.getTextContent().ignore && !h.textConfig.offset?.some(Boolean))
+      && !pixels(chart),'did not restore scatter');
+    verify(await controller.setOption(option({}),{render,htmlLayout},{notMerge:true}));
+    controller.dispose();
+    check(hosts().every(h=>!h.getTextContent().ignore && !h.textConfig.offset?.some(Boolean)),
+      'dispose did not restore geometry');
+    log.push('measured collision, priority, resize, restore, both APIs');
+  } finally {
+    controller.dispose();
+    chart.dispose();
+  }
+}
+
 async function run(){
+  await checkLayout();
   for(const [type,opt,base] of fixtures){
     const chart=echarts.init(document.getElementById('chart'));
     const name=type+(opt.coordinateSystem==='calendar'?' calendar':'');
@@ -56,12 +113,12 @@ async function run(){
       }
     });
     const slots=type==='gauge'?{title:label,detail:label}:type==='treemap'
-      ?{label,upperLabel:{...label,height:28}}:{label};
+      ?{label,upperLabel:{...label,height:28}}:type==='graph'||type==='sankey'?{label,edgeLabel:label}:{label};
     const option={...base,animation:false,series:[{type,...opt,...slots}]};
     try{
       chart.setOption(option);
       const result=await whenHtmlLabelsReady(chart);
-      const expected=type==='gauge'||type==='lines'?2:3;
+      const expected=slots.edgeLabel?5:type==='gauge'||type==='lines'?2:3;
       const n=pixels(chart);
       const summary=seen.map(p=>[p.dataIndex,p.name,p.labelRole,p.indicatorName,p.dimensionValue]);
       if(native){
@@ -71,6 +128,12 @@ async function run(){
       }
       check(n>0 && seen.length===expected && result.rendered===expected,
         name+' bitmap count or pixels '+JSON.stringify([n,summary,result]));
+      if(slots.edgeLabel){
+        const edges=seen.filter(p=>p.labelRole==='edgeLabel');
+        check(edges.length===2 && edges.every((p,i)=>p.dataType==='edge' && p.dataIndex===i
+          && p.edge?.source===links[i].source && p.edge?.target===links[i].target
+          && p.value===links[i].value),name+' edge parameters');
+      }
       if(type==='radar'){
         check(seen.every((p,i)=>p.dimensionIndex===i && p.indicatorName===values[i].name
           && p.dimensionValue===p.value[i]),'radar indicators '+JSON.stringify(summary));

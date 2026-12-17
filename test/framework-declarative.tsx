@@ -24,9 +24,13 @@ htmlLabel({htmlFormatter:()=>42});
 
 const seriesExamples:HtmlEChartsOption = {
   series:[
-    {type:'graph',label:{renderMode:'html',htmlFormatter:p=>p.name}},
+    {type:'graph',label:{renderMode:'html',htmlFormatter:p=>p.name},
+      edgeLabel:{show:true,renderMode:'html',htmlFormatter:p=>p.edge?.source+' → '+p.edge?.target,
+        htmlLayout:{avoidOverlap:true,gap:5,candidates:['current','bottom'],priority:p=>Number(p.value)}},
+      emphasis:{edgeLabel:{htmlFormatter:p=>String(p.value)}}},
     {type:'tree',label:htmlLabel({position:'right',htmlFormatter:p=>p.name})},
-    {type:'sankey',label:htmlLabel({htmlFormatter:p=>p.name})},
+    {type:'sankey',label:htmlLabel({htmlFormatter:p=>p.name}),
+      edgeLabel:htmlLabel({htmlFormatter:p=>String(p.value),htmlLayout:{avoidOverlap:true}})},
     {type:'heatmap',coordinateSystem:'calendar',label:htmlLabel({htmlFormatter:p=>p.name})},
     {type:'funnel',label:htmlLabel({htmlFormatter:p=>p.name})},
     {type:'sunburst',label:htmlLabel({htmlFormatter:p=>p.name})},

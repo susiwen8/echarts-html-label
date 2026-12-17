@@ -1,3 +1,5 @@
+import type { HtmlLayout } from './layout.js';
+export type { HtmlLayout, HtmlPosition } from './layout.js';
 import type { LabelComponent } from './component.js';
 export type { LabelComponent } from './component.js';
 /** Structural types let the same package work with echarts/core and full builds. */
@@ -26,7 +28,13 @@ export interface LabelParams {
     readonly seriesIndex: number;
     /** Populated from the series model after layout. */
     readonly seriesName?: string;
-    readonly labelRole?: 'label' | 'upperLabel' | 'title' | 'detail';
+    readonly labelRole?: 'label' | 'edgeLabel' | 'upperLabel' | 'title' | 'detail';
+    /** Original endpoint references, indexed like the host series links. */
+    readonly edge?: {
+        readonly source: string | number;
+        readonly target: string | number;
+    };
+    readonly dataType?: string;
     /** Radar vertices retain the full row in value. */
     readonly dimensionIndex?: number;
     readonly dimensionValue?: unknown;
@@ -53,6 +61,7 @@ export interface LabelRule {
     target?: LabelTarget;
     /** Select a specific series label host after layout. */
     labelRole?: LabelParams['labelRole'];
+    htmlLayout?: HtmlLayout;
     placeholder?: 'native' | 'hidden' | 'previous';
     /** Read numeric ticks from the chart after its initial layout and on zoom. */
     ticks?: 'auto';
@@ -87,6 +96,7 @@ export interface Options {
 }
 export interface LabelIssue {
     target: LabelTarget;
+    labelRole?: LabelParams['labelRole'];
     componentIndex: number;
     seriesIndex: number;
     dataIndex: number;
@@ -100,6 +110,11 @@ export interface Result {
     reused: number;
     reason?: 'disabled' | 'unsupported' | 'limit' | 'empty' | 'timeout' | 'error';
     error?: unknown;
+    /** Screen-space layout counts for opted-in HTML labels. */
+    layout?: {
+        moved: number;
+        hidden: number;
+    };
     /** Only present for failed or over-budget templates. */
     issues?: LabelIssue[];
 }

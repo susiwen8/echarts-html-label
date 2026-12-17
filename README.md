@@ -75,6 +75,7 @@ if (result.mode !== 'cancelled') {
 | `htmlKey`、`htmlVersion` | 手动键函数返回字符串或数字，需覆盖组件和内容依赖。外部主题、语言等变化时更新版本号或键。 |
 | `htmlWidth`、`htmlHeight` | 可选的正整数 CSS 像素尺寸，未设置时测量实际内容。 |
 | `htmlVisible`、`htmlFilter`、`htmlPriority` | 与规则的 `visible`、`filter`、`priority` 相同。每个标签在渲染各状态前只判断一次。 |
+| `htmlLayout` | 设置 `{avoidOverlap:true}` 开启按实测尺寸避让。 |
 | `htmlPlaceholder` | 等待期间默认显示原生标签。可选 `'hidden'` 或 `'previous'`，后者在同系列、同渲染函数和同一标签图元复用时显示上一次快照。 |
 
 - 支持下表所列的系列。只处理已有可见标签图元的数据项，跳过 large 和渐进式绘制。布局仍由 ECharts 控制，饼图引导线等几何布局不会按异步快照尺寸完整重算。
@@ -125,7 +126,8 @@ await labels.setOption(option, rules);
 | 系列或场景 | 配置入口 | 数据说明 |
 | --- | --- | --- |
 | bar、pie、scatter、line | label | 折线需要可见的 symbol。 |
-| [graph](https://susiwen8.github.io/echarts-html-label/#graph)、tree、[sankey](https://susiwen8.github.io/echarts-html-label/#sankey)、chord | label | 节点标签，连线的 edgeLabel 保持原生。 |
+| [graph](https://susiwen8.github.io/echarts-html-label/#people)、[sankey](https://susiwen8.github.io/echarts-html-label/#sankey) | label、edgeLabel | 节点与连线分别生成快照，可按实际大小避让。 |
+| tree、chord | label | 节点标签。 |
 | heatmap、[日历热力图](https://susiwen8.github.io/echarts-html-label/#calendar) | label | 直角坐标与 calendar 的每个单元格使用当前数据项。无独立标签的地理热力图不适用。 |
 | funnel、sunburst、lines | label | 漏斗块、扇区、路径各自的标签。 |
 | treemap | label、upperLabel | 分别配置叶节点和父区域，跳过虚拟根节点。可按 availableWidth 和 availableHeight 调整卡片内容，过小可返回 null。 |
@@ -149,6 +151,45 @@ const gauge = {
   detail: htmlLabel({ htmlFormatter: p => String(p.value) + '%' })
 };
 ```
+
+### 连线标签与自动避让
+
+[三国人物网络](https://susiwen8.github.io/echarts-html-label/#people) 用 HTML 徽章标注人物关系，[桑基图](https://susiwen8.github.io/echarts-html-label/#sankey) 显示每笔资金的占比，[散点图](https://susiwen8.github.io/echarts-html-label/#scatter) 按新增人数决定避让顺序。示例页下方显示本轮移动和隐藏的数量。
+
+```ts
+import { htmlLabel, type HtmlEChartsOption, type LabelRenderer } from 'echarts-html-label'
+
+const relation: LabelRenderer = p => {
+  const badge = document.createElement('span')
+  badge.style.cssText = 'display:block;padding:3px 8px;background:#edf2ff;color:#354d87;border-radius:12px'
+  badge.textContent = p.edge?.source + ' → ' + p.edge?.target + ' · ' + p.value
+  return badge
+}
+const option: HtmlEChartsOption = {
+  series: [{
+    type: 'graph', layout: 'none',
+    data: [{name:'A', x:0, y:0}, {name:'B', x:100, y:50}],
+    links: [{source:'A', target:'B', value:12}],
+    label: htmlLabel({htmlFormatter:p => p.name}),
+    edgeLabel: htmlLabel({
+      formatter: '{c}', htmlFormatter: relation, htmlCache: 'auto',
+      htmlLayout: {
+        avoidOverlap: true, gap: 6, maxShift: 24,
+        candidates: ['current', 'top', 'bottom', 'right', 'left'],
+        overflow: 'hide', priority: p => Number(p.value)
+      }
+    })
+  }]
+}
+chart.setOption(option)
+```
+
+- Graph、Sankey 的系列级 `edgeLabel` 可以单独使用，也能与节点 `label` 共存。命令式接口传入 `{ seriesIndex: 0, labelRole: 'edgeLabel', render: relation, htmlLayout: {avoidOverlap: true} }`，并在原生系列中设置 `edgeLabel.show: true`。隐藏单条边的文字时，Graph 使用 `links[i].label.show`，Sankey 使用 `links[i].edgeLabel.show`。
+- 连线参数的 `dataType` 为 `'edge'`，`labelRole` 为 `'edgeLabel'`。`dataIndex` 属于连线数据集，`data` 保留原始连线，`edge.source` 和 `edge.target` 保留原始端点引用（名称或下标）。节点与连线的位图键和标签数量预算分别计数，共享总上限。
+- 两套接口都用 `htmlLayout`，默认关闭。开启后自动走布局后模式。程序根据实测快照在画布上的包围盒排布，旋转标签按外接矩形处理。未开启避让的同批 HTML 卡片占据固定位置。其余卡片按优先级从高到低尝试放置，同分保留采集顺序。已有 `htmlPriority` 或规则 `priority` 优先于 `htmlLayout.priority`，同一评分也用于预算分配。
+- 默认依次尝试原位、上、下、右、左。可通过 `candidates` 改变顺序或只指定 `['current']`。最小间距 `gap` 默认为 4 CSS 像素。`maxShift` 指四个方向遇阻时可继续向外平移的最大 CSS 像素数，默认 0。画布内无空位时默认隐藏，`overflow: 'keep'` 可保留原位。
+- `whenHtmlLabelsReady(chart)` 或控制器提交结果中的 `layout` 返回 `moved` 和 `hidden`。动画结束、关系图漫游时复用位图重新排布。已有引导线随标签移动或隐藏。切换配置时恢复原始偏移和可见性。
+- 避让范围为同批已绘制的 HTML 标签和画布边界，不包含原生文字、线条或其他任意图形。不会创建新引导线，也不保证消除引导线交叉或动画中间帧的重叠。缺少 HTML-in-Canvas 能力时保留原生标签与布局。
 
 ## 命令式接入
 
@@ -438,6 +479,7 @@ await labels.setOption({
 | cache | `'auto'` 复用相同渲染函数、索引和可序列化参数对应的结果。`false` 关闭缓存和去重。未指定 key 或自动缓存时始终重新绘制 |
 | version | 模板版本号或字符串。依赖外部变量、主题或自定义 CSS 时可主动更新版本 |
 | labelRole | 指定 label、upperLabel、title 或 detail。仪表盘默认 detail，其余系列默认 label |
+| htmlLayout | 与声明式同名，开启避让时自动选择布局后模式 |
 | placeholder | 对应 htmlPlaceholder，支持 native、hidden 和 previous |
 | filter / visible | 返回 false 时保留原生标签，不占用预算。visible 可传入业务视口判断 |
 | priority | 返回有限数字，值越大越优先。同分按原顺序处理 |

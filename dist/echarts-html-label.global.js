@@ -28,13 +28,201 @@ var EChartsHtmlLabel = (() => {
     whenHtmlLabelsReady: () => whenHtmlLabelsReady
   });
 
+  // src/layout.ts
+  var identity = [1, 0, 0, 1, 0, 0];
+  var defaults = ["current", "top", "bottom", "right", "left"];
+  function bounds(el, m) {
+    const r = el.getBoundingRect?.();
+    if (!r) return;
+    const w = r.width, h = r.height;
+    const width = Math.abs(m[0] * w) + Math.abs(m[2] * h);
+    const height = Math.abs(m[1] * w) + Math.abs(m[3] * h);
+    const cx = r.x + w / 2, cy = r.y + h / 2;
+    const x = m[0] * cx + m[2] * cy + m[4] - width / 2;
+    const y = m[1] * cx + m[3] * cy + m[5] - height / 2;
+    if (width > 0 && height > 0 && Number.isFinite(x + y + width + height)) return { x, y, width, height };
+  }
+  function localDelta(m, dx, dy) {
+    const det = m[0] * m[3] - m[1] * m[2];
+    if (!Number.isFinite(det) || Math.abs(det) < 1e-10) return;
+    return [(m[3] * dx - m[2] * dy) / det, (m[0] * dy - m[1] * dx) / det];
+  }
+  function candidate(pos, box, anchor, gap) {
+    const { width, height } = box;
+    const x = anchor.x + (anchor.width - width) / 2, y = anchor.y + (anchor.height - height) / 2;
+    switch (pos) {
+      case "top":
+        return { x, y: anchor.y - height - gap, width, height };
+      case "bottom":
+        return { x, y: anchor.y + anchor.height + gap, width, height };
+      case "left":
+        return { x: anchor.x - width - gap, y, width, height };
+      case "right":
+        return { x: anchor.x + anchor.width + gap, y, width, height };
+      default:
+        return box;
+    }
+  }
+  function occupancy(width, height) {
+    const step = 64, cols = Math.ceil(width / step) + 1;
+    const cells = /* @__PURE__ */ new Map();
+    function visit(rect, gap, insert) {
+      const x = rect.x, y = rect.y, right = x + rect.width, bottom = y + rect.height;
+      if (!insert && (x < 0 || y < 0 || right > width || bottom > height)) return "outside";
+      const endX = Math.floor(Math.min(width, right + gap) / step);
+      const endY = Math.floor(Math.min(height, bottom + gap) / step);
+      for (let j = Math.max(0, Math.floor((y - gap) / step)); j <= endY; j++) {
+        for (let i = Math.max(0, Math.floor((x - gap) / step)); i <= endX; i++) {
+          const key = j * cols + i, cell = cells.get(key);
+          if (insert) {
+            if (cell) cell.push({ rect, gap });
+            else cells.set(key, [{ rect, gap }]);
+          } else if (cell) for (const other of cell) {
+            const b = other.rect, g = Math.max(gap, other.gap);
+            if (right + g > b.x && bottom + g > b.y && x < b.x + b.width + g && y < b.y + b.height + g) return { rect: b, gap: g };
+          }
+        }
+      }
+      return void 0;
+    }
+    return visit;
+  }
+  function hide(el, undo) {
+    const old = el.ignore;
+    el.ignore = true;
+    el.markRedraw?.();
+    undo.push(() => {
+      el.ignore = old;
+      el.markRedraw?.();
+    });
+  }
+  function move(entry, delta, dx, dy, undo) {
+    const { text, host } = entry;
+    if (host?.setTextConfig) {
+      const offset = host.textConfig?.offset;
+      host.setTextConfig({ offset: [(offset?.[0] ?? 0) + delta[0], (offset?.[1] ?? 0) + delta[1]] });
+      undo.push(() => host.setTextConfig?.({ offset }));
+    } else {
+      const shift = (dx2, dy2) => {
+        const active = text.currentStates?.slice();
+        if (active?.length) text.clearStates(true);
+        try {
+          const style = text.style;
+          text.useStyle({ ...style, x: (style.x ?? 0) + dx2, y: (style.y ?? 0) + dy2 });
+        } finally {
+          if (active?.length) text.useStates(active, true);
+        }
+      };
+      shift(delta[0], delta[1]);
+      undo.push(() => shift(-delta[0], -delta[1]));
+    }
+    const line = host?.getTextGuideLine?.(), points = line?.shape?.points;
+    if (!line?.setShape || !points || points.length < 2) return;
+    const d = localDelta(line.getComputedTransform?.() ?? identity, dx, dy);
+    if (!d) return;
+    line.setShape("points", points.map((p, i) => i ? [p[0] + d[0], p[1] + d[1]] : p));
+    undo.push(() => line.setShape?.("points", points));
+  }
+  function placeLabels(entries, zr, undo) {
+    const stats = { moved: 0, hidden: 0 };
+    const width = zr.getWidth?.(), height = zr.getHeight?.();
+    if (!width || !height) return stats;
+    const occupied = occupancy(width, height);
+    const moving = [];
+    for (const entry of entries) {
+      const { text, options } = entry;
+      if (text.ignore || text.invisible) continue;
+      const matrix = text.getComputedTransform?.() ?? identity;
+      const box = bounds(text, matrix);
+      if (!box) continue;
+      if (!options?.avoidOverlap) occupied(box, 0, true);
+      else moving.push({ entry, options, box, matrix });
+    }
+    moving.sort((a, b) => b.entry.priority - a.entry.priority);
+    for (const { entry, options, box, matrix } of moving) {
+      const { host, text } = entry;
+      const gap = Number.isFinite(options.gap) ? Math.max(0, options.gap) : 4;
+      const anchor = entry.point && host && !host.getTextGuideLine?.() ? bounds(host, host.getComputedTransform?.() ?? identity) ?? box : box;
+      const maxShift = Number.isFinite(options.maxShift) ? Math.max(0, options.maxShift) : 0;
+      let placed = false;
+      for (const pos of options.candidates ?? defaults) {
+        const rect = candidate(pos, box, anchor, gap);
+        const startX = rect.x, startY = rect.y;
+        let collision = occupied(rect, gap, false);
+        while (maxShift && pos !== "current" && collision && collision !== "outside") {
+          const b = collision.rect, g = collision.gap;
+          if (pos === "top") rect.y = b.y - g - rect.height;
+          else if (pos === "bottom") rect.y = b.y + b.height + g;
+          else if (pos === "left") rect.x = b.x - g - rect.width;
+          else if (pos === "right") rect.x = b.x + b.width + g;
+          else break;
+          if (Math.abs(rect.x - startX) + Math.abs(rect.y - startY) > maxShift) break;
+          const next = occupied(rect, gap, false);
+          if (next && next !== "outside" && next.rect === b) break;
+          collision = next;
+        }
+        if (collision) continue;
+        const dx = rect.x - box.x, dy = rect.y - box.y;
+        if (dx || dy) {
+          const config = host?.textConfig;
+          const basis = config?.origin != null && config.rotation != null ? config.local && host?.getComputedTransform?.() || identity : matrix;
+          const delta = localDelta(basis, dx, dy);
+          if (!delta) continue;
+          move(entry, delta, dx, dy, undo);
+          stats.moved++;
+        }
+        occupied(rect, gap, true);
+        placed = true;
+        break;
+      }
+      if (!placed) {
+        if (options.overflow === "keep") occupied(box, gap, true);
+        else {
+          hide(text, undo);
+          const line = host?.getTextGuideLine?.();
+          if (line) hide(line, undo);
+          stats.hidden++;
+        }
+      }
+    }
+    return stats;
+  }
+  function layoutSnapshots(entries, api, undo, stale) {
+    const zr = api.getZr();
+    const changes = [];
+    function reset() {
+      for (const restore of changes.splice(0).reverse()) restore();
+    }
+    undo.push(reset);
+    const stats = placeLabels(entries, zr, changes);
+    if (!api.on || !api.off) return stats;
+    function reflow() {
+      if (stale()) return;
+      reset();
+      Object.assign(stats, placeLabels(entries, zr, changes));
+    }
+    if (zr.animation?.isFinished() === false) {
+      const finish = () => {
+        api.off?.("finished", finish);
+        reflow();
+      };
+      api.on("finished", finish);
+      undo.push(() => api.off?.("finished", finish));
+    }
+    if (entries.some((e) => e.graph)) {
+      api.on("graphroam", reflow);
+      undo.push(() => api.off?.("graphroam", reflow));
+    }
+    return stats;
+  }
+
   // src/hosts.ts
   function isText(host) {
     const el = host;
     return host.type === "text" && !!el.style && typeof el.useStyle === "function" && typeof el.ensureState === "function";
   }
-  function paramsFor(series, data, index) {
-    const p = series.getDataParams(index);
+  function paramsFor(series, data, index, dataType) {
+    const p = series.getDataParams(index, dataType);
     const encoded = /* @__PURE__ */ Object.create(null);
     for (const [key, dims] of Object.entries(p.encode ?? {})) {
       if (!Array.isArray(dims)) continue;
@@ -58,6 +246,30 @@ var EChartsHtmlLabel = (() => {
       dimensionNames: p.dimensionNames ?? [],
       encoded
     };
+  }
+  function edgeHosts(series, emit) {
+    if (series.subType !== "graph" && series.subType !== "sankey") return;
+    const data = series.getEdgeData?.();
+    if (!data || data === series.getData()) return;
+    const key = series.subType === "graph" ? "label" : "edgeLabel";
+    for (let i = 0; i < data.count(); i++) {
+      const host = data.getItemGraphicEl?.(i);
+      const text = host?.getTextContent?.();
+      if (!host || !text || !data.getItemModel(i).get([key, "show"])) continue;
+      const p = paramsFor(series, data, i, "edge");
+      const link = p.data;
+      emit(
+        text,
+        {
+          ...p,
+          labelRole: "edgeLabel",
+          dataType: "edge",
+          edge: link?.source != null && link.target != null ? { source: link.source, target: link.target } : void 0
+        },
+        () => data.getItemGraphicEl(i) === host && host.getTextContent?.() === text,
+        host
+      );
+    }
   }
   function hosts(series, api, data) {
     const type = series.subType;
@@ -104,7 +316,7 @@ var EChartsHtmlLabel = (() => {
             availableWidth: Math.max(0, layout.width - inset),
             availableHeight: Math.max(0, upper ? layout.upperLabelHeight : layout.height - inset)
           } : void 0);
-        } else emit(text, "label", current);
+        } else emit(text, "label", current, void 0, host);
       }
       if (type === "radar") {
         root.traverse?.((child) => {
@@ -548,7 +760,7 @@ var EChartsHtmlLabel = (() => {
       const issues = [];
       function fail(p, error) {
         const { target, componentIndex, seriesIndex, dataIndex, state } = p;
-        issues.push({ target, componentIndex, seriesIndex, dataIndex, state, reason: reason(error), error });
+        issues.push({ target, componentIndex, seriesIndex, dataIndex, state, ...p.labelRole ? { labelRole: p.labelRole } : {}, reason: reason(error), error });
       }
       const native2 = (why) => ({
         targets: [],
@@ -584,6 +796,7 @@ var EChartsHtmlLabel = (() => {
             const priority = rule.priority?.(params) ?? (rank && typeof value === "number" && Number.isFinite(value) ? value : 0);
             if (!Number.isFinite(priority)) throw new TypeError("Invalid priority");
             if (rule.priority) sort = true;
+            base.priority = priority;
             ranks.set(base, priority);
           } catch (error) {
             fail(params, error);
@@ -602,7 +815,7 @@ var EChartsHtmlLabel = (() => {
         if (signal.aborted) break;
         if (atomic && issues.length) return native2(issues[0].reason);
         try {
-          const row = params.target + "/" + params.componentIndex + "/" + params.dataIndex;
+          const row = (params.labelRole === "edgeLabel" ? "edge" : params.target) + "/" + params.componentIndex + "/" + params.dataIndex;
           if (admitted.size + reserved.rows >= max && !admitted.has(row)) throw new Limit("maxLabels");
           const render2 = params.state === "normal" ? rule.render : rule.states[params.state];
           const key = cacheKey(rule, params, render2);
@@ -712,7 +925,7 @@ var EChartsHtmlLabel = (() => {
   function optedIn(series) {
     const o = series.option;
     if (series.subType === "gauge") return enabled(o.title) || enabled(o.detail);
-    return supported.has(series.subType) && (enabled(o.label) || series.subType === "treemap" && enabled(o.upperLabel));
+    return supported.has(series.subType) && (enabled(o.label) || (series.subType === "graph" || series.subType === "sankey") && enabled(o.edgeLabel) || series.subType === "treemap" && enabled(o.upperLabel));
   }
   function slot(rule) {
     return {
@@ -726,11 +939,12 @@ var EChartsHtmlLabel = (() => {
       htmlPlaceholder: rule.placeholder,
       htmlVisible: rule.visible,
       htmlFilter: rule.filter,
-      htmlPriority: rule.priority
+      htmlPriority: rule.priority,
+      htmlLayout: rule.htmlLayout
     };
   }
-  function addItem(items, targets, text, current, params, label, override) {
-    const item = { text, current, targets: {}, nativeStates: /* @__PURE__ */ new Set(), placeholder: label.htmlPlaceholder };
+  function addItem(items, targets, text, current, params, label, override, host) {
+    const item = { text, host, current, targets: {}, nativeStates: /* @__PURE__ */ new Set(), placeholder: label.htmlPlaceholder };
     const add = (state, config, render) => {
       const rule = {
         render,
@@ -739,7 +953,8 @@ var EChartsHtmlLabel = (() => {
         height: config.htmlHeight,
         filter: config.htmlFilter,
         visible: config.htmlVisible,
-        priority: config.htmlPriority,
+        priority: config.htmlPriority ?? config.htmlLayout?.priority,
+        htmlLayout: config.htmlLayout,
         cache: config.htmlCache,
         key: config.htmlKey,
         version: config.htmlVersion
@@ -764,9 +979,20 @@ var EChartsHtmlLabel = (() => {
     const find = hosts(series, api, data);
     const seen = /* @__PURE__ */ new Set();
     const matches = rules.filter((r) => (r.target ?? "series") === "series" && (r.seriesIndex ?? 0) === (series.seriesIndex ?? 0));
+    const edgeRule = matches.find((r) => r.labelRole === "edgeLabel");
+    const edge = edgeRule ? slot(edgeRule) : option.edgeLabel;
+    if (enabled(edge)) edgeHosts(series, (text, p, current, host) => {
+      if (seen.has(text)) return;
+      seen.add(text);
+      addItem(items, targets, text, current, p, edge, (state) => {
+        const render = edgeRule?.states?.[state];
+        return render ? { htmlFormatter: render } : option[state]?.edgeLabel;
+      }, host);
+    });
+    if (enabled(edge) && !enabled(option.label) && matches.every((r) => r.labelRole === "edgeLabel") && (series.subType === "graph" || series.subType === "sankey")) return;
     for (let i = 0; i < data.count(); i++) {
       let row;
-      find(i, (text, role, current, extra) => {
+      find(i, (text, role, current, extra, host) => {
         const rule = matches.find((r) => (r.labelRole ?? (series.subType === "gauge" ? "detail" : "label")) === role);
         const label = rule ? slot(rule) : option[role];
         if (!enabled(label) || seen.has(text) || !data.getItemModel(i).get([role, "show"])) return;
@@ -775,7 +1001,7 @@ var EChartsHtmlLabel = (() => {
         addItem(items, targets, text, current, { ...row, labelRole: role, ...extra }, label, (state) => {
           const render = rule?.states?.[state];
           return render ? { htmlFormatter: render } : option[state]?.[role];
-        });
+        }, host);
       });
     }
   }
@@ -838,7 +1064,7 @@ var EChartsHtmlLabel = (() => {
   function stop(session) {
     session.controller?.abort();
     session.controller = void 0;
-    for (const undo of session.undo.splice(0)) undo();
+    for (const undo of session.undo.splice(0).reverse()) undo();
   }
   var native = (reason2, error) => ({ mode: "native", rendered: 0, reused: 0, reason: reason2, ...error ? { error } : {} });
   var cancelled = () => ({ mode: "cancelled", rendered: 0, reused: 0 });
@@ -940,6 +1166,7 @@ var EChartsHtmlLabel = (() => {
         if (hadPlaceholder) zr.refreshImmediately();
         return batch.result;
       }
+      const entries = [];
       for (const item of items) {
         if (!item.current()) continue;
         const tiles = {};
@@ -952,15 +1179,26 @@ var EChartsHtmlLabel = (() => {
         owner.undo.push(patch(item, tiles));
         if (tiles.normal) {
           const { rule, params } = item.targets.normal;
+          entries.push({
+            text: item.text,
+            host: item.host,
+            point: params.labelRole !== "edgeLabel",
+            graph: params.seriesType === "graph",
+            options: rule.htmlLayout,
+            priority: item.targets.normal.priority ?? 0
+          });
           owner.previous.set(item.text, { tile: tiles.normal, render: rule.render, seriesId: params.seriesId });
         }
       }
       api.updateLabelLayout?.();
+      if (entries.some((e) => e.options?.avoidOverlap)) {
+        batch.result.layout = layoutSnapshots(entries, api, owner.undo, stale);
+      }
       if (!stale()) zr.refreshImmediately();
       return stale() ? cancelled() : batch.result;
     })().catch((error) => {
       if (stale()) return cancelled();
-      for (const undo of owner.undo.splice(0)) undo();
+      for (const undo of owner.undo.splice(0).reverse()) undo();
       return native("error", error);
     }).finally(() => {
       clearInterval(watchdog);
@@ -1593,7 +1831,7 @@ var EChartsHtmlLabel = (() => {
         const list = Array.isArray(rules) ? rules : [rules];
         const series = sources(option);
         const useLayout = list.length && (options.afterLayout || list.some((rule) => {
-          if (rule.placeholder || rule.labelRole) return true;
+          if (rule.placeholder || rule.labelRole || rule.htmlLayout?.avoidOverlap) return true;
           if (rule.target && rule.target !== "series") return false;
           const s = series[rule.seriesIndex ?? 0];
           if (!s) return false;

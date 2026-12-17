@@ -2,8 +2,8 @@ function isText(host) {
     const el = host;
     return host.type === 'text' && !!el.style && typeof el.useStyle === 'function' && typeof el.ensureState === 'function';
 }
-export function paramsFor(series, data, index) {
-    const p = series.getDataParams(index);
+export function paramsFor(series, data, index, dataType) {
+    const p = series.getDataParams(index, dataType);
     const encoded = Object.create(null);
     for (const [key, dims] of Object.entries(p.encode ?? {})) {
         if (!Array.isArray(dims))
@@ -20,6 +20,25 @@ export function paramsFor(series, data, index) {
     return { ...p, target: 'series', seriesIndex: p.seriesIndex, componentIndex: p.seriesIndex,
         name: String(p.name ?? ''), dataIndex: p.dataIndex, data: p.data, value: p.value,
         state: 'normal', dimensionNames: p.dimensionNames ?? [], encoded };
+}
+// Graph maps a link's label to the parent edgeLabel. Sankey reads edgeLabel directly.
+export function edgeHosts(series, emit) {
+    if (series.subType !== 'graph' && series.subType !== 'sankey')
+        return;
+    const data = series.getEdgeData?.();
+    if (!data || data === series.getData())
+        return;
+    const key = series.subType === 'graph' ? 'label' : 'edgeLabel';
+    for (let i = 0; i < data.count(); i++) {
+        const host = data.getItemGraphicEl?.(i);
+        const text = host?.getTextContent?.();
+        if (!host || !text || !data.getItemModel(i).get([key, 'show']))
+            continue;
+        const p = paramsFor(series, data, i, 'edge');
+        const link = p.data;
+        emit(text, { ...p, labelRole: 'edgeLabel', dataType: 'edge',
+            edge: link?.source != null && link.target != null ? { source: link.source, target: link.target } : undefined }, () => data.getItemGraphicEl(i) === host && host.getTextContent?.() === text, host);
+    }
 }
 export function hosts(series, api, data) {
     const type = series.subType;
@@ -76,7 +95,7 @@ export function hosts(series, api, data) {
                 } : undefined);
             }
             else
-                emit(text, 'label', current);
+                emit(text, 'label', current, undefined, host);
         }
         if (type === 'radar') {
             // Symbols are emitted in indicator order. A missing symbol makes the mapping ambiguous.

@@ -1,6 +1,19 @@
 import type { LabelParams, LabelTarget } from './index.js';
 export type Style = Record<string, any>;
-export interface Text {
+export interface Rect {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+}
+interface Geometry {
+    getBoundingRect?(): Rect;
+    getComputedTransform?(): ArrayLike<number> | null;
+    ignore?: boolean;
+    invisible?: boolean;
+    markRedraw?(): void;
+}
+export interface Text extends Geometry {
     currentStates?: string[];
     clearStates(noAnimation: boolean): void;
     useStates(states: string[], noAnimation: boolean): void;
@@ -10,7 +23,22 @@ export interface Text {
         style?: Style;
     };
 }
-interface Host {
+export interface Host extends Geometry {
+    textConfig?: {
+        offset?: number[];
+        origin?: unknown;
+        rotation?: number;
+        local?: boolean;
+    };
+    setTextConfig?(config: {
+        offset?: number[];
+    }): void;
+    getTextGuideLine?(): (Geometry & {
+        shape?: {
+            points?: number[][];
+        };
+        setShape?(name: string, points: number[][]): void;
+    }) | null;
     type?: string;
     traverse?(cb: (child: Host) => void): void;
     children?(): Host[];
@@ -43,7 +71,8 @@ export interface Model {
     option: Style;
     isAnimationEnabled?(): boolean;
     getData(): Data;
-    getDataParams(i: number): Record<string, any>;
+    getEdgeData?(): Data;
+    getDataParams(i: number, dataType?: string): Record<string, any>;
     coordinateSystem?: {
         getIndicatorAxes?(): {
             name: string;
@@ -53,11 +82,18 @@ export interface Model {
 export interface Api {
     getDom(): HTMLElement;
     getZr(): {
+        getWidth?(): number;
+        getHeight?(): number;
+        animation?: {
+            isFinished(): boolean;
+        };
         painter: {
             getType(): string;
         };
         refreshImmediately(): void;
     };
+    on?(name: string, handler: () => void): void;
+    off?(name: string, handler: () => void): void;
     isDisposed(): boolean;
     isSSR?(): boolean;
     updateLabelLayout?(): void;
@@ -91,8 +127,9 @@ export interface Global {
     eachSeries(cb: (s: Model) => void): void;
     getComponent?(type: string, index?: number): Component | undefined;
 }
-export declare function paramsFor(series: Model, data: Data, index: number): LabelParams;
-type Emit = (text: Text, role: Role, current: () => boolean, extra?: Partial<LabelParams>) => void;
+export declare function paramsFor(series: Model, data: Data, index: number, dataType?: string): LabelParams;
+type Emit = (text: Text, role: Role, current: () => boolean, extra?: Partial<LabelParams>, host?: Host) => void;
+export declare function edgeHosts(series: Model, emit: (text: Text, params: LabelParams, current: () => boolean, host: Host) => void): void;
 export declare function hosts(series: Model, api: Api, data: Data): (i: number, emit: Emit) => void;
 type ComponentEmit = (text: Text, params: LabelParams, current: () => boolean) => void;
 export declare function componentHosts(model: Global, api: Api, target: LabelTarget, index: number, emit: ComponentEmit): void;

@@ -4,6 +4,7 @@ export interface Target {
     params: LabelParams;
     rule: LabelRule;
     base?: Target;
+    priority?: number;
     source?: Task | Tile;
 }
 export declare function tileFor(target: Target): Tile | undefined;

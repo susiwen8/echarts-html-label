@@ -5,7 +5,7 @@ const scenes = (() => {
   type Chart = import('echarts').ECharts;
   type Frame = { width:number; height:number; small:boolean; batch:number; focus:number; html:boolean };
   const info = {
-    people: ['人物关系网络', '三国人物关系网络', '魏、蜀、吴 · 9 位人物', '点击人物高亮直接关系，再点一次还原。人物关系取自三国故事，按不同历史时期的联系简化展示。'],
+    people: ['人物关系网络', '三国人物关系网络', '魏、蜀、吴 · 9 位人物', '连线徽章自动避让人物名片。点击人物高亮直接关系，再点一次还原。人物关系取自三国故事，按不同历史时期的联系简化展示。'],
     stocks: ['股票行情 Treemap', '美股板块行情', '面积代表市值 · 红涨绿跌', '区块按模拟市值分配面积，板块涨跌幅按市值加权。悬停或轻触个股查看报价，更新数据可切换行情。'],
     kpi: ['综合 KPI 看板', '综合 KPI 数据看板', '电商经营 · 近 7 天', '四项指标与上一周比较。移动到趋势线上查看逐日销售额，更新数据可切换至相邻一周。']
   };
@@ -113,19 +113,25 @@ const scenes = (() => {
     card.append(portrait(i),copy,el('b',badge));
     return card;
   }
+  function relationTile(p:Params) {
+    const {relation,lineStyle,selected}=p.data as {relation:string;lineStyle:{color:string};selected:boolean};
+    const badge=el('div',relation,'relation-badge'+(selected?' active':''));
+    badge.style.setProperty('--relation',lineStyle.color);
+    return badge;
+  }
   // 人物关系网络配置
   function people(frame:Frame):Option {
     const {width,height,small,focus}=frame;
     const side=small?Math.round(width*.12):Math.min(90,width*.115);
     const top=small?86:72, bottom=small?79:64;
-    const narrowLink=width<830;
+    const narrowLink=!frame.html && width<830;
     const showAlliance=narrowLink && (focus<0 || focus===6 || focus===7);
     const active=new Set([focus]);
     for(const [a,b] of ties) if(a===focus || b===focus){active.add(a);active.add(b)}
     const links=ties.map(([source,target,relation])=>{
       const selected=focus===source || focus===target;
       const color=cast[source][2]===cast[target][2]?kingdoms[cast[source][2]].ink:'#956830';
-      return {source,target,lineStyle:{color,width:selected?3:1.7,
+      return {source,target,relation,selected,lineStyle:{color,width:selected?3:1.7,
         opacity:focus<0 ? .76 : selected ? 1 : .12,type:cast[source][2]===cast[target][2]?'solid' as const:'dashed' as const},
         label:{formatter:relation,show:(focus<0 || selected) && (!narrowLink || source!==6),color}};
     });
@@ -142,10 +148,15 @@ const scenes = (() => {
         itemStyle:{color:rich?'transparent':kingdoms[team].ink},
         label:{opacity:focus<0 || active.has(i)?1:.32}
       })),links,
-      edgeLabel:{show:true,fontSize:small?10:12,fontWeight:600,backgroundColor:backgrounds.people,
+      edgeLabel:{...snapshot(frame,relationTile),
+        htmlLayout:{avoidOverlap:true,gap:4,candidates:['current','bottom','top','left','right'],maxShift:55},
+        htmlPriority:p=>(p.data as {selected:boolean}).selected?2:1,
+        fontSize:small?10:12,fontWeight:600,backgroundColor:backgrounds.people,
         padding:[3,5],borderRadius:5},
       emphasis:{focus:'adjacency',scale:false},blur:{label:{opacity:.35}},
-      label:{...snapshot(frame,characterTile),position:'inside',color:'#fff',lineHeight:18,fontWeight:600,
+      label:{...snapshot(frame,characterTile),
+        htmlKey:p=>[p.dataIndex,small,focus===p.dataIndex].join('/'),
+        position:'inside',color:'#fff',lineHeight:18,fontWeight:600,
         formatter:p=>p.name+'\n'+cast[p.dataIndex][1]}
     }]};
   }

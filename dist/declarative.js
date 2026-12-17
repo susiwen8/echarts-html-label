@@ -1,4 +1,5 @@
-import { hosts, componentHosts, paramsFor } from './hosts.js';
+import { layoutSnapshots } from './layout.js';
+import { hosts, edgeHosts, componentHosts, paramsFor } from './hosts.js';
 import { createEngine, tileFor, tokenStyle } from './engine.js';
 const labelTypes = ['bar', 'line', 'scatter', 'pie', 'graph', 'tree', 'sankey', 'heatmap',
     'funnel', 'sunburst', 'chord', 'lines', 'treemap', 'map', 'effectScatter', 'pictorialBar', 'radar'];
@@ -16,20 +17,21 @@ function optedIn(series) {
     if (series.subType === 'gauge')
         return enabled(o.title) || enabled(o.detail);
     return supported.has(series.subType) && (enabled(o.label)
+        || ((series.subType === 'graph' || series.subType === 'sankey') && enabled(o.edgeLabel))
         || (series.subType === 'treemap' && enabled(o.upperLabel)));
 }
 function slot(rule) {
     return { renderMode: 'html', htmlFormatter: rule.render, htmlWidth: rule.width, htmlHeight: rule.height,
         htmlCache: rule.cache, htmlKey: rule.key, htmlVersion: rule.version, htmlPlaceholder: rule.placeholder,
-        htmlVisible: rule.visible, htmlFilter: rule.filter, htmlPriority: rule.priority };
+        htmlVisible: rule.visible, htmlFilter: rule.filter, htmlPriority: rule.priority, htmlLayout: rule.htmlLayout };
 }
-function addItem(items, targets, text, current, params, label, override) {
-    const item = { text, current, targets: {}, nativeStates: new Set(), placeholder: label.htmlPlaceholder };
+function addItem(items, targets, text, current, params, label, override, host) {
+    const item = { text, host, current, targets: {}, nativeStates: new Set(), placeholder: label.htmlPlaceholder };
     const add = (state, config, render) => {
         const rule = {
             render, states: state === 'normal' ? undefined : { [state]: render },
             width: config.htmlWidth, height: config.htmlHeight, filter: config.htmlFilter,
-            visible: config.htmlVisible, priority: config.htmlPriority,
+            visible: config.htmlVisible, priority: config.htmlPriority ?? config.htmlLayout?.priority, htmlLayout: config.htmlLayout,
             cache: config.htmlCache, key: config.htmlKey, version: config.htmlVersion
         };
         const target = { params: state === 'normal' ? params : { ...params, state }, rule, base: item.targets.normal };
@@ -56,9 +58,24 @@ function collect(series, api, items, targets, rules) {
     const find = hosts(series, api, data);
     const seen = new Set();
     const matches = rules.filter(r => (r.target ?? 'series') === 'series' && (r.seriesIndex ?? 0) === (series.seriesIndex ?? 0));
+    const edgeRule = matches.find(r => r.labelRole === 'edgeLabel');
+    const edge = edgeRule ? slot(edgeRule) : option.edgeLabel;
+    if (enabled(edge))
+        edgeHosts(series, (text, p, current, host) => {
+            if (seen.has(text))
+                return;
+            seen.add(text);
+            addItem(items, targets, text, current, p, edge, state => {
+                const render = edgeRule?.states?.[state];
+                return render ? { htmlFormatter: render } : option[state]?.edgeLabel;
+            }, host);
+        });
+    if (enabled(edge) && !enabled(option.label) && matches.every(r => r.labelRole === 'edgeLabel')
+        && (series.subType === 'graph' || series.subType === 'sankey'))
+        return;
     for (let i = 0; i < data.count(); i++) {
         let row;
-        find(i, (text, role, current, extra) => {
+        find(i, (text, role, current, extra, host) => {
             const rule = matches.find(r => (r.labelRole ?? (series.subType === 'gauge' ? 'detail' : 'label')) === role);
             const label = rule ? slot(rule) : option[role];
             if (!enabled(label) || seen.has(text) || !data.getItemModel(i).get([role, 'show']))
@@ -68,7 +85,7 @@ function collect(series, api, items, targets, rules) {
             addItem(items, targets, text, current, { ...row, labelRole: role, ...extra }, label, state => {
                 const render = rule?.states?.[state];
                 return render ? { htmlFormatter: render } : option[state]?.[role];
-            });
+            }, host);
         });
     }
 }
@@ -129,7 +146,7 @@ const sessions = new WeakMap();
 function stop(session) {
     session.controller?.abort();
     session.controller = undefined;
-    for (const undo of session.undo.splice(0))
+    for (const undo of session.undo.splice(0).reverse())
         undo();
 }
 const native = (reason, error) => ({ mode: 'native', rendered: 0, reused: 0, reason, ...(error ? { error } : {}) });
@@ -236,6 +253,7 @@ function update(model, api) {
                 zr.refreshImmediately();
             return batch.result;
         }
+        const entries = [];
         for (const item of items) {
             if (!item.current())
                 continue;
@@ -251,17 +269,22 @@ function update(model, api) {
             owner.undo.push(patch(item, tiles));
             if (tiles.normal) {
                 const { rule, params } = item.targets.normal;
+                entries.push({ text: item.text, host: item.host, point: params.labelRole !== 'edgeLabel',
+                    graph: params.seriesType === 'graph', options: rule.htmlLayout, priority: item.targets.normal.priority ?? 0 });
                 owner.previous.set(item.text, { tile: tiles.normal, render: rule.render, seriesId: params.seriesId });
             }
         }
         api.updateLabelLayout?.();
+        if (entries.some(e => e.options?.avoidOverlap)) {
+            batch.result.layout = layoutSnapshots(entries, api, owner.undo, stale);
+        }
         if (!stale())
             zr.refreshImmediately();
         return stale() ? cancelled() : batch.result;
     })().catch((error) => {
         if (stale())
             return cancelled();
-        for (const undo of owner.undo.splice(0))
+        for (const undo of owner.undo.splice(0).reverse())
             undo();
         return native('error', error);
     }).finally(() => {

@@ -5,6 +5,7 @@ export interface Target {
   params: LabelParams;
   rule: LabelRule;
   base?: Target;
+  priority?: number;
   source?: Task | Tile;
 }
 
@@ -115,7 +116,7 @@ export function createEngine(chart:Pick<Chart,'getDom'|'getZr'>, options:Options
     const issues: LabelIssue[] = [];
     function fail(p:LabelParams,error:unknown) {
       const {target,componentIndex,seriesIndex,dataIndex,state} = p;
-      issues.push({target,componentIndex,seriesIndex,dataIndex,state,reason:reason(error),error});
+      issues.push({target,componentIndex,seriesIndex,dataIndex,state,...(p.labelRole ? {labelRole:p.labelRole} : {}),reason:reason(error),error});
     }
     const native = (why: Result['reason']) => ({
       targets:[] as Target[], result:{mode:'native',rendered:0,reused:0,reason:why,
@@ -149,6 +150,7 @@ export function createEngine(chart:Pick<Chart,'getDom'|'getZr'>, options:Options
             (rank && typeof value==='number' && Number.isFinite(value) ? value : 0);
           if (!Number.isFinite(priority)) throw new TypeError('Invalid priority');
           if (rule.priority) sort = true;
+          base.priority = priority;
           ranks.set(base,priority);
         } catch (error) { fail(params,error); }
       }
@@ -166,7 +168,7 @@ export function createEngine(chart:Pick<Chart,'getDom'|'getZr'>, options:Options
       if (signal.aborted) break;
       if (atomic && issues.length) return native(issues[0].reason);
       try {
-        const row = params.target + '/' + params.componentIndex + '/' + params.dataIndex;
+        const row = (params.labelRole==='edgeLabel' ? 'edge' : params.target) + '/' + params.componentIndex + '/' + params.dataIndex;
         if (admitted.size + reserved.rows >= max && !admitted.has(row)) throw new Limit('maxLabels');
         const render = params.state === 'normal' ? rule.render : rule.states![params.state]!;
         const key = cacheKey(rule,params,render);

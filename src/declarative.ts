@@ -1,5 +1,6 @@
 import type { EChartsOption } from 'echarts';
-import { hosts, componentHosts, paramsFor, type Api, type Global, type Model, type Style, type Text } from './hosts.js';
+import { layoutSnapshots, type LayoutEntry } from './layout.js';
+import { hosts, edgeHosts, type Host, componentHosts, paramsFor, type Api, type Global, type Model, type Style, type Text } from './hosts.js';
 import type { Chart, Options, UpdateOptions, LabelParams, LabelRenderer, LabelRule, LabelState, Result } from './index.js';
 import type { Tile } from './bitmap.js';
 import { createEngine, tileFor, tokenStyle, type Target } from './engine.js';
@@ -9,6 +10,7 @@ export interface HtmlLabelFields {
   htmlFormatter?: LabelRenderer;
   htmlFilter?: LabelRule['filter'];
   htmlVisible?: LabelRule['visible'];
+  htmlLayout?: LabelRule['htmlLayout'];
   htmlPriority?: LabelRule['priority'];
   htmlCache?: 'auto' | false;
   htmlKey?: LabelRule['key'];
@@ -24,10 +26,11 @@ type NativeSeries = Exclude<NonNullable<EChartsOption['series']>,unknown[]>;
 type Supported = Extract<NativeSeries,{type?:typeof labelTypes[number]}>;
 type Gauge = Extract<NativeSeries,{type?:'gauge'}>;
 type State = Exclude<LabelState,'normal'>;
+type EdgeLabels<S> = S extends {type?:'graph'|'sankey'} ? {edgeLabel?:HtmlLabelFields} : {};
 type WithLabels<S> = S extends Gauge ? S & {title?:HtmlLabelFields;detail?:HtmlLabelFields}
-  : S extends Supported ? S & {label?:HtmlLabelFields}
+  : S extends Supported ? S & EdgeLabels<S> & {label?:HtmlLabelFields}
     & (S extends {type?:'treemap'} ? {upperLabel?:HtmlLabelFields} : {})
-    & { [K in State]?: {label?:HtmlLabelFields}
+    & { [K in State]?: EdgeLabels<S> & {label?:HtmlLabelFields}
       & (S extends {type?:'treemap'} ? {upperLabel?:HtmlLabelFields} : {}) }
   : S;
 type Series = WithLabels<NativeSeries>;
@@ -37,7 +40,7 @@ export type HtmlEChartsOption = Omit<EChartsOption,'series'> & {
 };
 
 /** A typed label usable inside a standard EChartsOption. */
-export function htmlLabel<T extends NonNullable<Supported['label'] | Gauge['title'] | Gauge['detail']> & HtmlLabelFields>(
+export function htmlLabel<T extends NonNullable<Supported['label'] | Extract<Supported,{type?:'graph'|'sankey'}>['edgeLabel'] | Gauge['title'] | Gauge['detail']> & HtmlLabelFields>(
   config:T & {htmlFormatter:LabelRenderer;renderMode?:'html'}
 ) {
   return {show:true,...config,renderMode:'html' as const};
@@ -54,6 +57,7 @@ const supported = new Set<string>(labelTypes);
 type Tiles = Partial<Record<LabelState,Tile>>;
 interface Item {
   text:Text;
+  host?:Host;
   current:()=>boolean;
   targets:Partial<Record<LabelState,Target>>;
   nativeStates:Set<State>;
@@ -66,23 +70,24 @@ function optedIn(series:Model) {
   const o = series.option;
   if (series.subType==='gauge') return enabled(o.title) || enabled(o.detail);
   return supported.has(series.subType) && (enabled(o.label)
+    || ((series.subType==='graph' || series.subType==='sankey') && enabled(o.edgeLabel))
     || (series.subType==='treemap' && enabled(o.upperLabel)));
 }
 
 function slot(rule:LabelRule):Label {
   return {renderMode:'html',htmlFormatter:rule.render,htmlWidth:rule.width,htmlHeight:rule.height,
     htmlCache:rule.cache,htmlKey:rule.key,htmlVersion:rule.version,htmlPlaceholder:rule.placeholder,
-    htmlVisible:rule.visible,htmlFilter:rule.filter,htmlPriority:rule.priority};
+    htmlVisible:rule.visible,htmlFilter:rule.filter,htmlPriority:rule.priority,htmlLayout:rule.htmlLayout};
 }
 
 function addItem(items:Item[],targets:Target[],text:Text,current:()=>boolean,params:LabelParams,
-  label:Label & {htmlFormatter:LabelRenderer},override:(state:State)=>Label|undefined) {
-  const item:Item = {text,current,targets:{},nativeStates:new Set(),placeholder:label.htmlPlaceholder};
+  label:Label & {htmlFormatter:LabelRenderer},override:(state:State)=>Label|undefined,host?:Host) {
+  const item:Item = {text,host,current,targets:{},nativeStates:new Set(),placeholder:label.htmlPlaceholder};
   const add = (state:LabelState, config:Label, render:LabelRenderer) => {
     const rule:LabelRule = {
       render,states:state==='normal' ? undefined : {[state]:render},
       width:config.htmlWidth,height:config.htmlHeight,filter:config.htmlFilter,
-      visible:config.htmlVisible,priority:config.htmlPriority,
+      visible:config.htmlVisible,priority:config.htmlPriority ?? config.htmlLayout?.priority,htmlLayout:config.htmlLayout,
       cache:config.htmlCache,key:config.htmlKey,version:config.htmlVersion
     };
     const target:Target = {params:state==='normal' ? params : {...params,state},rule,base:item.targets.normal};
@@ -106,9 +111,21 @@ function collect(series:Model,api:Api,items:Item[],targets:Target[],rules:LabelR
   const find = hosts(series,api,data);
   const seen = new Set<Text>();
   const matches = rules.filter(r=>(r.target ?? 'series')==='series' && (r.seriesIndex ?? 0)===(series.seriesIndex ?? 0));
+  const edgeRule = matches.find(r=>r.labelRole==='edgeLabel');
+  const edge = edgeRule ? slot(edgeRule) : option.edgeLabel;
+  if (enabled(edge)) edgeHosts(series,(text,p,current,host)=>{
+    if (seen.has(text)) return;
+    seen.add(text);
+    addItem(items,targets,text,current,p,edge,state=>{
+      const render=edgeRule?.states?.[state];
+      return render ? {htmlFormatter:render} : option[state]?.edgeLabel;
+    },host);
+  });
+  if (enabled(edge) && !enabled(option.label) && matches.every(r=>r.labelRole==='edgeLabel')
+    && (series.subType==='graph' || series.subType==='sankey')) return;
   for (let i=0;i<data.count();i++) {
     let row:LabelParams|undefined;
-    find(i,(text,role,current,extra)=>{
+    find(i,(text,role,current,extra,host)=>{
       const rule = matches.find(r=>(r.labelRole ?? (series.subType==='gauge'?'detail':'label'))===role);
       const label = rule ? slot(rule) : option[role];
       if (!enabled(label) || seen.has(text) || !data.getItemModel(i).get([role,'show'])) return;
@@ -117,7 +134,7 @@ function collect(series:Model,api:Api,items:Item[],targets:Target[],rules:LabelR
       addItem(items,targets,text,current,{...row,labelRole:role,...extra},label,state=>{
         const render = rule?.states?.[state];
         return render ? {htmlFormatter:render} : option[state]?.[role];
-      });
+      },host);
     });
   }
 }
@@ -181,7 +198,7 @@ const sessions = new WeakMap<object,Session>();
 function stop(session:Session) {
   session.controller?.abort();
   session.controller = undefined;
-  for (const undo of session.undo.splice(0)) undo();
+  for (const undo of session.undo.splice(0).reverse()) undo();
 }
 const native = (reason:Result['reason'],error?:unknown):Result =>
   ({mode:'native',rendered:0,reused:0,reason,...(error ? {error} : {})});
@@ -277,6 +294,7 @@ function update(model:Global,api:Api) {
       if (hadPlaceholder) zr.refreshImmediately();
       return batch.result;
     }
+    const entries:LayoutEntry[] = [];
     for (const item of items) {
       if (!item.current()) continue;
       const tiles:Tiles = {};
@@ -289,15 +307,20 @@ function update(model:Global,api:Api) {
       owner.undo.push(patch(item,tiles));
       if (tiles.normal) {
         const {rule,params} = item.targets.normal!;
+        entries.push({text:item.text,host:item.host,point:params.labelRole!=='edgeLabel',
+          graph:params.seriesType==='graph',options:rule.htmlLayout,priority:item.targets.normal!.priority ?? 0});
         owner.previous.set(item.text,{tile:tiles.normal,render:rule.render,seriesId:params.seriesId});
       }
     }
     api.updateLabelLayout?.();
+    if (entries.some(e=>e.options?.avoidOverlap)) {
+      batch.result.layout = layoutSnapshots(entries,api,owner.undo,stale);
+    }
     if (!stale()) zr.refreshImmediately();
     return stale() ? cancelled() : batch.result;
   })().catch((error):Result=>{
     if (stale()) return cancelled();
-    for (const undo of owner.undo.splice(0)) undo();
+    for (const undo of owner.undo.splice(0).reverse()) undo();
     return native('error',error);
   }).finally(()=>{
     clearInterval(watchdog);

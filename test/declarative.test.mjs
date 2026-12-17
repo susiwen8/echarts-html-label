@@ -149,3 +149,36 @@ test('unavailable or ambiguous view hosts leave native text intact',async()=>{
   a.model.option={htmlLabels:{rules:[{target:'legend',render:()=>assert.fail()}]}};
   assert.equal((await a.set()).reason,'empty');
 });
+
+test('edge-only roles use resolved links, per-link show, states and isolated keys and limits',async()=>{
+  for (const type of ['graph','sankey']) {
+    const {set,texts,series,data,model}=setup();
+    series.subType=type;
+    const edges=texts.map(()=>({style:{text:'link'},states:{},useStyle:texts[0].useStyle,ensureState:texts[0].ensureState}));
+    const roots=edges.map(t=>({getTextContent:()=>t}));
+    series.getEdgeData=()=>({...data,getItemGraphicEl:i=>roots[i],getItemModel:i=>({
+      get:path=>i===0 && path.join('.')===(type==='graph'?'label.show':'edgeLabel.show')
+    })});
+    series.getDataParams=(i,kind)=>({dataIndex:i,seriesIndex:0,value:10,
+      data:kind==='edge'?{source:0,target:'B'}:{name:'A'}});
+    const seen=[];
+    const edgeLabel=htmlLabel({htmlKey:p=>p.dataIndex,htmlFormatter:p=>{
+      seen.push([p.dataType,p.labelRole,p.edge]);return 'edge';
+    }});
+    await set(undefined,{edgeLabel,emphasis:{edgeLabel:{htmlFormatter:p=>p.state}}});
+    assert.deepEqual(seen,[['edge','edgeLabel',{source:0,target:'B'}]]);
+    assert.ok(edges[0].states.emphasis.style.rich);
+    assert.equal(edges[1].style.text,'link');
+    assert.equal(texts[0].style.text,'native 0');
+    const label=htmlLabel({htmlKey:p=>p.dataIndex,htmlFormatter:()=> 'node'});
+    const r=await set(label,{edgeLabel});
+    assert.equal(r.rendered,2);
+    assert.equal(r.reused,1);
+    model.option={htmlLabels:{maxLabels:1}};
+    const limited=await set(label,{edgeLabel});
+    assert.equal(limited.issues.length,2);
+    delete series.getEdgeData;
+    await set(undefined,{edgeLabel});
+    assert.equal(edges[0].style.text,'link');
+  }
+});

@@ -7,6 +7,7 @@ export interface HtmlLabelFields {
     htmlFormatter?: LabelRenderer;
     htmlFilter?: LabelRule['filter'];
     htmlVisible?: LabelRule['visible'];
+    htmlLayout?: LabelRule['htmlLayout'];
     htmlPriority?: LabelRule['priority'];
     htmlCache?: 'auto' | false;
     htmlKey?: LabelRule['key'];
@@ -24,17 +25,22 @@ type Gauge = Extract<NativeSeries, {
     type?: 'gauge';
 }>;
 type State = Exclude<LabelState, 'normal'>;
+type EdgeLabels<S> = S extends {
+    type?: 'graph' | 'sankey';
+} ? {
+    edgeLabel?: HtmlLabelFields;
+} : {};
 type WithLabels<S> = S extends Gauge ? S & {
     title?: HtmlLabelFields;
     detail?: HtmlLabelFields;
-} : S extends Supported ? S & {
+} : S extends Supported ? S & EdgeLabels<S> & {
     label?: HtmlLabelFields;
 } & (S extends {
     type?: 'treemap';
 } ? {
     upperLabel?: HtmlLabelFields;
 } : {}) & {
-    [K in State]?: {
+    [K in State]?: EdgeLabels<S> & {
         label?: HtmlLabelFields;
     } & (S extends {
         type?: 'treemap';
@@ -50,7 +56,9 @@ export type HtmlEChartsOption = Omit<EChartsOption, 'series'> & {
     };
 };
 /** A typed label usable inside a standard EChartsOption. */
-export declare function htmlLabel<T extends NonNullable<Supported['label'] | Gauge['title'] | Gauge['detail']> & HtmlLabelFields>(config: T & {
+export declare function htmlLabel<T extends NonNullable<Supported['label'] | Extract<Supported, {
+    type?: 'graph' | 'sankey';
+}>['edgeLabel'] | Gauge['title'] | Gauge['detail']> & HtmlLabelFields>(config: T & {
     htmlFormatter: LabelRenderer;
     renderMode?: 'html';
 }): {

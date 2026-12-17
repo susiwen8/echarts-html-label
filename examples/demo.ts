@@ -17,7 +17,7 @@ const examples = {
   pie: ['环形图', '新增用户来源', '占比', '每个标签显示渠道和用户占比，连接线与避让由 ECharts 计算。'],
   interactive: ['交互图', '渠道转化明细', '访问量 × 转化率', '点击散点查看渠道明细，拖动下方滑块观察横轴刻度和标签变化。'],
   components: ['组合图', '渠道目标达成情况', '单位为人', '标题、图例、横轴和两种标注都由 HTML 绘制。点击图例可以隐藏或显示曲线。'],
-  scatter: ['散点图', '渠道转化表现', '访问量 × 转化率', '横轴为访问人数，纵轴为转化率。气泡大小表示新增人数。']
+  scatter: ['散点图', '渠道转化表现', '访问量 × 转化率', '气泡大小表示新增人数。标签按新增人数排序，重叠时尝试移到气泡四周。']
 };
 type ChartType = keyof typeof examples;
 
@@ -74,7 +74,7 @@ function nativeLabel(type: ChartType, item: Channel, index: number) {
   let position: 'right' | 'top' | 'bottom' | undefined;
   if (type !== 'pie') position = bar && compact ? 'right' : 'top';
   // Stagger nearby bubbles on narrow charts.
-  if (compact && type === 'scatter' && (index === 4 || index === (batch ? 3 : 1))) {
+  if (!(html && supported) && compact && type === 'scatter' && (index === 4 || index === (batch ? 3 : 1))) {
     position = 'bottom';
   }
   return {
@@ -373,6 +373,10 @@ const seriesExamples = (() => {
       default: return tag(p.name,v);
     }
   }
+  function flowLabel(p:Params) {
+    const share=Number(p.value)/20000*100;
+    return node('div',share.toLocaleString('zh-CN')+'%','flow-badge');
+  }
   const defaults = htmlLabel({htmlFormatter:render,htmlCache:'auto'});
   const group = (name:string,children:[string,number][])=>({
     name,value:children.reduce((sum,[,v])=>sum+v,0),
@@ -422,6 +426,8 @@ const seriesExamples = (() => {
         links:[{source:'薪资',target:'收入',value:18000},{source:'其他',target:'收入',value:2000},
           {source:'收入',target:'住房',value:6500},{source:'收入',target:'消费',value:5500},
           {source:'收入',target:'储蓄',value:8000}],
+        edgeLabel:{...label,htmlFormatter:flowLabel,formatter:'{c}',
+          htmlLayout:{avoidOverlap:true,gap:4,maxShift:26,priority:(p:Params)=>Number(p.value)}},
         lineStyle:{color:'gradient',opacity:0.28},label,emphasis:{focus:'adjacency'}}]};
       // 树图配置
       case 'tree': return {series:[{type:'tree',...space,orient:'TB',symbolSize:10,
@@ -579,6 +585,9 @@ async function renderExample(type: ExampleId, patch: boolean) {
     render: barTile,
     states: { emphasis: barTile, select: barTile, blur: barTile }
   } : {
+    htmlLayout: type==='scatter' ? {
+      avoidOverlap:true, gap:7, maxShift:18, priority:p=>items[p.dataIndex].users
+    } : undefined,
     key: ({ dataIndex }) => [type, batch, dataIndex, compact, innerWidth <= 420].join('/'),
     render: ({ dataIndex }) => tile(type, items[dataIndex])
   };
@@ -594,7 +603,8 @@ async function update(patch = false) {
   const series = isSeries(type);
   $('title').textContent = title;
   $('unit').textContent = unit + (type === 'people' ? '' : ' · 模拟数据');
-  $('note').textContent = isScene(type) ? scenes.info[type][3] : series
+  $('note').textContent = type==='sankey' ? '连接带标签显示该笔资金占总收入的比例。空间不足时优先保留金额较大的标签。'
+    : isScene(type) ? scenes.info[type][3] : series
     ? '标签由系列配置生成。重复渲染可查看位图复用情况。'
     : examples[type][3];
   for (const link of $('examples').querySelectorAll('a')) {
@@ -628,6 +638,9 @@ async function update(patch = false) {
     button('richMode').setAttribute('aria-pressed', String(!active));
     $('status').dataset.mode = result.mode;
     $('status').textContent = active ? 'HTML-in-Canvas' : '原生标签';
+    if (active && result.layout) {
+      $('note').textContent += ' 本轮移动 '+result.layout.moved+' 个，隐藏 '+result.layout.hidden+' 个。';
+    }
     $('stats').textContent = active
       ? '新绘制 ' + result.rendered + ' · 复用 ' + result.reused
         + (labels ? ' · 缓存 ' + labels.getCacheStats().entries + ' 张' : '')

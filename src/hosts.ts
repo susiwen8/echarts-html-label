@@ -2,7 +2,15 @@ import type { LabelParams, LabelTarget } from './index.js';
 
 // ECharts 6 adapters. Only patch hosts whose identity can be verified.
 export type Style = Record<string,any>;
-export interface Text {
+export interface Rect {x:number;y:number;width:number;height:number}
+interface Geometry {
+  getBoundingRect?():Rect;
+  getComputedTransform?():ArrayLike<number>|null;
+  ignore?:boolean;
+  invisible?:boolean;
+  markRedraw?():void;
+}
+export interface Text extends Geometry {
   currentStates?:string[];
   clearStates(noAnimation:boolean):void;
   useStates(states:string[],noAnimation:boolean):void;
@@ -10,7 +18,13 @@ export interface Text {
   useStyle(style:Style):void;
   ensureState(name:string):{style?:Style};
 }
-interface Host {
+export interface Host extends Geometry {
+  textConfig?:{offset?:number[];origin?:unknown;rotation?:number;local?:boolean};
+  setTextConfig?(config:{offset?:number[]}):void;
+  getTextGuideLine?(): (Geometry & {
+    shape?:{points?:number[][]};
+    setShape?(name:string,points:number[][]):void;
+  }) | null;
   type?:string;
   traverse?(cb:(child:Host)=>void):void;
   children?():Host[];
@@ -34,12 +48,21 @@ export interface Model {
   option:Style;
   isAnimationEnabled?():boolean;
   getData():Data;
-  getDataParams(i:number):Record<string,any>;
+  getEdgeData?():Data;
+  getDataParams(i:number,dataType?:string):Record<string,any>;
   coordinateSystem?:{getIndicatorAxes?():{name:string}[]};
 }
 export interface Api {
   getDom():HTMLElement;
-  getZr():{painter:{getType():string};refreshImmediately():void};
+  getZr():{
+    getWidth?():number;
+    getHeight?():number;
+    animation?:{isFinished():boolean};
+    painter:{getType():string};
+    refreshImmediately():void;
+  };
+  on?(name:string,handler:()=>void):void;
+  off?(name:string,handler:()=>void):void;
   isDisposed():boolean;
   isSSR?():boolean;
   updateLabelLayout?():void;
@@ -63,8 +86,8 @@ function isText(host:Host):host is Host & Text {
   return host.type==='text' && !!el.style && typeof el.useStyle==='function' && typeof el.ensureState==='function';
 }
 
-export function paramsFor(series:Model,data:Data,index:number):LabelParams {
-  const p = series.getDataParams(index);
+export function paramsFor(series:Model,data:Data,index:number,dataType?:string):LabelParams {
+  const p = series.getDataParams(index,dataType);
   const encoded:Record<string,unknown[]> = Object.create(null);
   for (const [key,dims] of Object.entries(p.encode ?? {})) {
     if (!Array.isArray(dims)) continue;
@@ -81,7 +104,25 @@ export function paramsFor(series:Model,data:Data,index:number):LabelParams {
 }
 
 interface TreeLayout {width:number;height:number;borderWidth:number;upperLabelHeight:number}
-type Emit = (text:Text,role:Role,current:()=>boolean,extra?:Partial<LabelParams>)=>void;
+type Emit = (text:Text,role:Role,current:()=>boolean,extra?:Partial<LabelParams>,host?:Host)=>void;
+
+// Graph maps a link's label to the parent edgeLabel. Sankey reads edgeLabel directly.
+export function edgeHosts(series:Model,emit:(text:Text,params:LabelParams,current:()=>boolean,host:Host)=>void) {
+  if (series.subType!=='graph' && series.subType!=='sankey') return;
+  const data=series.getEdgeData?.();
+  if (!data || data===series.getData()) return;
+  const key=series.subType==='graph'?'label':'edgeLabel';
+  for(let i=0;i<data.count();i++){
+    const host=data.getItemGraphicEl?.(i);
+    const text=host?.getTextContent?.();
+    if (!host || !text || !data.getItemModel(i).get([key,'show'])) continue;
+    const p=paramsFor(series,data,i,'edge');
+    const link=p.data as {source?:string|number;target?:string|number}|undefined;
+    emit(text,{...p,labelRole:'edgeLabel',dataType:'edge',
+      edge:link?.source!=null && link.target!=null ? {source:link.source,target:link.target} : undefined},
+      ()=>data.getItemGraphicEl(i)===host && host.getTextContent?.()===text,host);
+  }
+}
 export function hosts(series:Model,api:Api,data:Data) {
   const type = series.subType;
   if (type==='gauge') {
@@ -127,7 +168,7 @@ export function hosts(series:Model,api:Api,data:Data) {
           availableWidth:Math.max(0,layout.width-inset),
           availableHeight:Math.max(0,upper ? layout.upperLabelHeight : layout.height-inset)
         } : undefined);
-      } else emit(text,'label',current);
+      } else emit(text,'label',current,undefined,host);
     }
     if (type==='radar') {
       // Symbols are emitted in indicator order. A missing symbol makes the mapping ambiguous.
