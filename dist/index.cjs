@@ -226,6 +226,10 @@ function paramsFor(series, data, index, dataType) {
   const encoded = /* @__PURE__ */ Object.create(null);
   for (const [key, dims] of Object.entries(p.encode ?? {})) {
     if (!Array.isArray(dims)) continue;
+    if (dataType === "edge" && key === "value" && p.value == null) {
+      encoded[key] = [];
+      continue;
+    }
     encoded[key] = dims.map((dim) => {
       if (Array.isArray(p.value)) return p.value[dim];
       const name = data.getDimension(dim);

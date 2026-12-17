@@ -91,6 +91,12 @@ export function paramsFor(series:Model,data:Data,index:number,dataType?:string):
   const encoded:Record<string,unknown[]> = Object.create(null);
   for (const [key,dims] of Object.entries(p.encode ?? {})) {
     if (!Array.isArray(dims)) continue;
+    // Unweighted Graph links still declare a value dimension. Reading that
+    // empty store cell yields NaN and would defeat conservative auto caching.
+    if (dataType==='edge' && key==='value' && p.value==null) {
+      encoded[key]=[];
+      continue;
+    }
     encoded[key] = dims.map(dim=>{
       if (Array.isArray(p.value)) return p.value[dim];
       const name = data.getDimension(dim);

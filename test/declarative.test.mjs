@@ -182,3 +182,24 @@ test('edge-only roles use resolved links, per-link show, states and isolated key
     assert.equal(edges[0].style.text,'link');
   }
 });
+
+test('unweighted links reuse auto snapshots without treating invalid numeric values as missing',async()=>{
+  const {set,series,data,texts}=setup();
+  series.subType='graph';
+  const edgeRows={...data,count:()=>1,getDimension:()=> 'value',get:()=>NaN};
+  series.getEdgeData=()=>edgeRows;
+  const link={source:'A',target:'B'};
+  series.getDataParams=()=>({seriesIndex:0,dataIndex:0,data:link,value:link.value,encode:{value:[0]}});
+  const values=[];
+  const edgeLabel=htmlLabel({htmlCache:'auto',htmlFormatter:p=>{
+    values.push(p.encoded.value);
+    return 'A to B';
+  }});
+  assert.equal((await set(undefined,{edgeLabel})).rendered,1);
+  assert.equal((await set(undefined,{edgeLabel})).reused,1);
+  assert.deepEqual(values,[[]]);
+  link.value=NaN;
+  assert.equal((await set(undefined,{edgeLabel})).rendered,1);
+  assert.ok(Number.isNaN(values[1][0]));
+  assert.equal(texts[1].style.text,'native 1');
+});
