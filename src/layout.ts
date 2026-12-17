@@ -4,6 +4,8 @@ import type { LabelParams } from './index.js';
 export type HtmlPosition = 'current' | 'top' | 'bottom' | 'left' | 'right';
 export interface HtmlLayout {
   avoidOverlap: boolean;
+  /** Include layout timing and this rule's screen rectangles in the result. */
+  diagnostics?: boolean;
   /** Minimum separation in CSS pixels. Defaults to 4. */
   gap?: number;
   /** In order of preference. Defaults to the native position, then four sides. */
@@ -13,7 +15,22 @@ export interface HtmlLayout {
   overflow?: 'hide' | 'keep';
   priority?(p:LabelParams):number;
 }
+export interface LayoutStats {
+  moved: number;
+  hidden: number;
+  diagnostics?: {
+    elapsedMs: number;
+    placements: Array<{
+      componentIndex: number;
+      dataIndex: number;
+      original: Rect;
+      placed: Rect | null;
+    }>;
+  };
+}
 export interface LayoutEntry {
+  componentIndex: number;
+  dataIndex: number;
   text:Text;
   host?:Host;
   point?:boolean;
@@ -122,7 +139,10 @@ function move(entry:LayoutEntry,delta:number[],dx:number,dy:number,undo:Array<()
 }
 
 export function placeLabels(entries:LayoutEntry[],zr:ReturnType<Api['getZr']>,undo:Array<()=>void>) {
-  const stats={moved:0,hidden:0};
+  const stats: LayoutStats = { moved: 0, hidden: 0 };
+  const trace = entries.some(e => e.options?.diagnostics);
+  const start = trace ? performance.now() : 0;
+  if (trace) stats.diagnostics = { elapsedMs: 0, placements: [] };
   const width=zr.getWidth?.(), height=zr.getHeight?.();
   if (!width || !height) return stats;
   const occupied=occupancy(width,height);
@@ -133,8 +153,10 @@ export function placeLabels(entries:LayoutEntry[],zr:ReturnType<Api['getZr']>,un
     const matrix=text.getComputedTransform?.() ?? identity;
     const box=bounds(text,matrix);
     if (!box) continue;
-    if (!options?.avoidOverlap) occupied(box,0,true);
-    else moving.push({entry,options,box,matrix});
+    if (!options?.avoidOverlap) {
+      occupied(box, 0, true);
+      if (options?.diagnostics) stats.diagnostics!.placements.push({ componentIndex: entry.componentIndex, dataIndex: entry.dataIndex, original: box, placed: box });
+    } else moving.push({entry,options,box,matrix});
   }
   moving.sort((a,b)=>b.entry.priority-a.entry.priority);
   for (const {entry,options,box,matrix} of moving) {
@@ -175,10 +197,12 @@ export function placeLabels(entries:LayoutEntry[],zr:ReturnType<Api['getZr']>,un
         stats.moved++;
       }
       occupied(rect,gap,true);
-      placed=true;
+      if (options?.diagnostics) stats.diagnostics!.placements.push({ componentIndex: entry.componentIndex, dataIndex: entry.dataIndex, original: box, placed: rect });
+      placed = true;
       break;
     }
     if (!placed) {
+      if (options?.diagnostics) stats.diagnostics!.placements.push({ componentIndex: entry.componentIndex, dataIndex: entry.dataIndex, original: box, placed: options.overflow === 'keep' ? box : null });
       if (options.overflow==='keep') occupied(box,gap,true);
       else {
         hide(text,undo);
@@ -188,6 +212,7 @@ export function placeLabels(entries:LayoutEntry[],zr:ReturnType<Api['getZr']>,un
       }
     }
   }
+  if (stats.diagnostics) stats.diagnostics.elapsedMs = performance.now() - start;
   return stats;
 }
 

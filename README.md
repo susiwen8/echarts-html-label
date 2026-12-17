@@ -2,9 +2,9 @@
 
 为 Apache ECharts 6 的 Canvas 图表添加 CSS 排版的系列与组件标签。独立 TypeScript 包，提供 ESM、CommonJS、浏览器全局变量及类型声明。除宿主 ECharts 外无运行时依赖。当前为 0.1.0 预览版，未发布到 npm。
 
-[全部 23 个在线示例](https://susiwen8.github.io/echarts-html-label/) · [交互图](https://susiwen8.github.io/echarts-html-label/#interactive) · [柱状图](https://susiwen8.github.io/echarts-html-label/#bar) · [环形图](https://susiwen8.github.io/echarts-html-label/#pie) · [散点图](https://susiwen8.github.io/echarts-html-label/#scatter) · [组合图](https://susiwen8.github.io/echarts-html-label/#components)
+[全部 24 个在线示例](https://susiwen8.github.io/echarts-html-label/) · [自动避让](https://susiwen8.github.io/echarts-html-label/#avoidance) · [交互图](https://susiwen8.github.io/echarts-html-label/#interactive) · [柱状图](https://susiwen8.github.io/echarts-html-label/#bar) · [环形图](https://susiwen8.github.io/echarts-html-label/#pie) · [散点图](https://susiwen8.github.io/echarts-html-label/#scatter) · [组合图](https://susiwen8.github.io/echarts-html-label/#components)
 
-在同一页中切换 23 个示例，地址栏中的图表名可用于分享。点击「查看示例源码」默认显示 TypeScript 源码（精选案例使用 `scenes.ts`，其他示例使用 `demo.ts`），也可以查看和复制编译后的 JavaScript 和样式 `demo.css`。切换图表时，TS 和 JS 面板会定位到相应的配置。
+在同一页中切换 24 个示例，地址栏中的图表名可用于分享。点击「查看示例源码」默认显示 TypeScript 源码（自动避让使用 `avoidance.ts`，其余精选案例使用 `scenes.ts`，其他示例使用 `demo.ts`），也可以查看和复制编译后的 JavaScript 和样式 `demo.css`。切换图表时，TS 和 JS 面板会定位到相应的配置。
 
 - [人物关系网络](https://susiwen8.github.io/echarts-html-label/#people) 用内联 SVG 小像和阵营名片展示三国人物。点击人物突出直接关系，再点一次还原。
 - [股票行情 Treemap](https://susiwen8.github.io/echarts-html-label/#stocks) 展示四个板块的 16 只股票。市值、价格和分时走势均为模拟数据，红涨绿跌。标签根据可用面积增减信息。
@@ -186,6 +186,9 @@ chart.setOption(option)
 
 - Graph、Sankey 的系列级 `edgeLabel` 可以单独使用，也能与节点 `label` 共存。命令式接口传入 `{ seriesIndex: 0, labelRole: 'edgeLabel', render: relation, htmlLayout: {avoidOverlap: true} }`，并在原生系列中设置 `edgeLabel.show: true`。隐藏单条边的文字时，Graph 使用 `links[i].label.show`，Sankey 使用 `links[i].edgeLabel.show`。
 - 连线参数的 `dataType` 为 `'edge'`，`labelRole` 为 `'edgeLabel'`。`dataIndex` 属于连线数据集，`data` 保留原始连线，`edge.source` 和 `edge.target` 保留原始端点引用（名称或下标）。节点与连线的位图键和标签数量预算分别计数，共享总上限。
+[自动避让交互示例](https://susiwen8.github.io/echarts-html-label/#avoidance)使用固定的模拟站点。可切换 50 到 1000 个站点，调整间距、方向和优先级，在同一缩放范围内开关避让。勾选碰撞框和移动轨迹可查看隐藏位置和实际位移。
+
+- 仅调试时设置 `htmlLayout.diagnostics: true`。从 `result.layout?.diagnostics` 读取本轮布局耗时 `elapsedMs`（不含快照、绘制）及开启诊断的标签的 `placements`。每项含 `componentIndex`、`dataIndex`、原始框 `original` 和最终框 `placed`，以画布内 CSS 像素计，隐藏时 `placed` 为 `null`。关闭诊断不会生成这些记录。
 - 两套接口都用 `htmlLayout`，默认关闭。开启后自动走布局后模式。程序根据实测快照在画布上的包围盒排布，旋转标签按外接矩形处理。未开启避让的同批 HTML 卡片占据固定位置。其余卡片按优先级从高到低尝试放置，同分保留采集顺序。已有 `htmlPriority` 或规则 `priority` 优先于 `htmlLayout.priority`，同一评分也用于预算分配。
 - 默认依次尝试原位、上、下、右、左。可通过 `candidates` 改变顺序或只指定 `['current']`。最小间距 `gap` 默认为 4 CSS 像素。`maxShift` 指四个方向遇阻时可继续向外平移的最大 CSS 像素数，默认 0。画布内无空位时默认隐藏，`overflow: 'keep'` 可保留原位。
 - `whenHtmlLabelsReady(chart)` 或控制器提交结果中的 `layout` 返回 `moved` 和 `hidden`。动画结束、关系图漫游时复用位图重新排布。已有引导线随标签移动或隐藏。切换配置时恢复原始偏移和可见性。
@@ -530,7 +533,7 @@ npm pack
 ```
 
 - npm test 会先构建，再运行 Node 测试，使用模拟 DOM 验证生命周期、缓存、降级和异常处理。
-- 安装依赖并构建后，在浏览器打开 `examples/index.html` 运行交互示例。修改 `examples/demo.ts`、`examples/scenes.ts` 或样式后，运行 `npm run build` 刷新脚本和源码面板。构建会使用 ECharts 和本扩展的公开类型做严格检查。
+- 安装依赖并构建后，在浏览器打开 `examples/index.html` 运行交互示例。修改 `examples/demo.ts`、`examples/scenes.ts`、`examples/avoidance.ts` 或样式后，运行 `npm run build` 刷新脚本和源码面板。构建会使用 ECharts 和本扩展的公开类型做严格检查。
 - 运行 `npm run build:pages` 后可打开 `_site/index.html` 预览发布版本。推送到 main 时，GitHub Actions 会运行测试，并把示例、扩展和 ECharts 一起部署到 GitHub Pages。
 - 打开 test/browser.html 运行真实浏览器检查。支持的浏览器会验证标签尺寸、PNG 像素、切换、竞争更新、饼图、散点图、SVG 和资源释放。不支持时仅检查原生回退。
 - GitHub Actions 在 Chrome、Chromium、Firefox、WebKit 运行浏览器用例。Chrome 必须通过原生绘制和强制回退，其余引擎按能力检查。发布 Pages 前必须通过全部检查。可用 `npm install --no-save --package-lock=false playwright@1.62.0` 和 `node test/run-browser.cjs chrome` 在安装了 Chrome 的本机复测。

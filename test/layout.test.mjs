@@ -91,3 +91,20 @@ test('animation settlement and roaming reflow existing tiles once and release li
   assert.equal(events.size,0);
   assert.equal(b.host.textConfig.offset,undefined);
 });
+
+test('diagnostics report original, moved and hidden boxes only for opted-in rules',()=>{
+  const fixed=card(10,10,64,24,{avoidOverlap:false,diagnostics:true});
+  const moved=card(10,10,64,24,{candidates:['right'],diagnostics:true});
+  const hidden=card(10,10,64,24,{candidates:['current'],diagnostics:true});
+  const entries=[fixed,moved,hidden,card(210,110)];
+  entries.forEach((entry,dataIndex)=>Object.assign(entry,{componentIndex:2,dataIndex}));
+  const stats=placeLabels(entries,zr,[]);
+  assert.ok(stats.diagnostics.elapsedMs>=0);
+  const original={x:10,y:10,width:64,height:24};
+  assert.deepEqual(stats.diagnostics.placements,[
+    {componentIndex:2,dataIndex:0,original,placed:original},
+    {componentIndex:2,dataIndex:1,original,placed:{...original,x:78}},
+    {componentIndex:2,dataIndex:2,original,placed:null}
+  ]);
+  assert.equal(placeLabels([card(10,10)],zr,[]).diagnostics,undefined);
+});

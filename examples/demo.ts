@@ -517,7 +517,7 @@ function isScene(id: ExampleId): id is SceneId {
 }
 const catalog = {...examples, ...seriesInfo, ...scenes.info};
 const groups: [string, ExampleId[]][] = [
-  ['精选案例', ['people','stocks','kpi']],
+  ['精选案例', ['people','stocks','kpi','avoidance']],
   ['常用图表', ['bar','pie','scatter','funnel','radar','gauge']],
   ['关系与层级', ['graph','tree','sankey','treemap','chord','sunburst']],
   ['空间与分布', ['map','lines','heatmap','calendar']],
@@ -546,7 +546,7 @@ function currentChart(): ExampleId {
 }
 
 let focusedPerson = -1;
-const sceneBatch = {people: 0, stocks: 0, kpi: 0};
+const sceneBatch = {people: 0, stocks: 0, kpi: 0, avoidance: 0};
 chart.on('click', 'series.graph', p => {
   if (currentChart() === 'people' && p.dataType === 'node') {
     focusedPerson = focusedPerson === p.dataIndex ? -1 : p.dataIndex;
@@ -596,7 +596,9 @@ async function renderExample(type: ExampleId, patch: boolean) {
     : await labels.setOption(option, html ? rule : [], { notMerge: true });
 }
 
-async function update(patch = false) {
+avoidance.bind(chart, zoom => void update(false, zoom));
+
+async function update(patch = false, zoom = false) {
   const job = ++revision;
   const type = currentChart();
   const [,title, unit] = catalog[type];
@@ -615,7 +617,9 @@ async function update(patch = false) {
   $('detail').textContent = '点击散点查看渠道数据';
   $('chart').setAttribute('role', 'img');
   $('chart').setAttribute('aria-label', title);
-  button('change').hidden = series || type === 'people';
+  button('change').hidden = series || type === 'people' || type === 'avoidance';
+  avoidance.clear(chart);
+  avoidance.sync(type === 'avoidance', html && supported);
   const container = $('chart');
   if (isScene(type)) container.dataset.scene = type;
   else delete container.dataset.scene;
@@ -631,14 +635,19 @@ async function update(patch = false) {
   $('status').textContent = '正在绘制…';
   $('stats').textContent = '';
   try {
-    const result = await renderExample(type,patch);
+    const result = zoom && type === 'avoidance' ? await EChartsHtmlLabel.whenHtmlLabelsReady(chart) : await renderExample(type,patch);
     if (job !== revision || result.mode === 'cancelled') return;
-    const active = result.mode === 'html';
+    const empty = type === 'avoidance' && html && supported && result.reason === 'empty';
+    const active = result.mode === 'html' || empty;
+    if (type === 'avoidance') {
+      avoidance.sync(true,active);
+      avoidance.display(chart,result);
+    }
     button('cssMode').setAttribute('aria-pressed', String(active));
     button('richMode').setAttribute('aria-pressed', String(!active));
-    $('status').dataset.mode = result.mode;
+    $('status').dataset.mode = active ? 'html' : result.mode;
     $('status').textContent = active ? 'HTML-in-Canvas' : '原生标签';
-    if (active && result.layout) {
+    if (active && result.layout && type !== 'avoidance') {
       $('note').textContent += ' 本轮移动 '+result.layout.moved+' 个，隐藏 '+result.layout.hidden+' 个。';
     }
     $('stats').textContent = active

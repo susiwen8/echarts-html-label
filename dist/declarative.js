@@ -269,13 +269,13 @@ function update(model, api) {
             owner.undo.push(patch(item, tiles));
             if (tiles.normal) {
                 const { rule, params } = item.targets.normal;
-                entries.push({ text: item.text, host: item.host, point: params.labelRole !== 'edgeLabel',
+                entries.push({ componentIndex: params.componentIndex, dataIndex: params.dataIndex, text: item.text, host: item.host, point: params.labelRole !== 'edgeLabel',
                     graph: params.seriesType === 'graph', options: rule.htmlLayout, priority: item.targets.normal.priority ?? 0 });
                 owner.previous.set(item.text, { tile: tiles.normal, render: rule.render, seriesId: params.seriesId });
             }
         }
         api.updateLabelLayout?.();
-        if (entries.some(e => e.options?.avoidOverlap)) {
+        if (entries.some(e => e.options?.avoidOverlap || e.options?.diagnostics)) {
             batch.result.layout = layoutSnapshots(entries, api, owner.undo, stale);
         }
         if (!stale())

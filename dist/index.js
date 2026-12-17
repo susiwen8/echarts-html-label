@@ -517,7 +517,7 @@ export function createHtmlLabels(chart, options = {}) {
             const list = Array.isArray(rules) ? rules : [rules];
             const series = sources(option);
             const useLayout = list.length && (options.afterLayout || list.some(rule => {
-                if (rule.placeholder || rule.labelRole || rule.htmlLayout?.avoidOverlap)
+                if (rule.placeholder || rule.labelRole || rule.htmlLayout?.avoidOverlap || rule.htmlLayout?.diagnostics)
                     return true;
                 if (rule.target && rule.target !== 'series')
                     return false;

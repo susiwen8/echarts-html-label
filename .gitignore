@@ -4,6 +4,7 @@ node_modules/
 _site/
 examples/source-files.js
 examples/demo.js
+examples/avoidance.js
 examples/scenes.js
 examples/benchmark.js
 examples/frameworks.js

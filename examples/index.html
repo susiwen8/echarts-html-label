@@ -4,11 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>HTML 标签示例 · ECharts HTML Label</title>
-  <meta name="description" content="探索 Apache ECharts 6 的 23 个 HTML-in-Canvas 标签示例，查看 TypeScript、切换原生标签并导出 PNG。">
+  <meta name="description" content="探索 Apache ECharts 6 的 24 个 HTML-in-Canvas 标签示例，查看 TypeScript、切换原生标签并导出 PNG。">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="demo.css">
   <script defer src="../node_modules/echarts/dist/echarts.min.js"></script>
   <script defer src="../dist/echarts-html-label.global.js"></script>
+  <script defer src="avoidance.js"></script>
   <script defer src="scenes.js"></script>
   <script defer src="demo.js"></script>
   <script defer src="source-files.js"></script>
@@ -36,7 +37,7 @@
   <div class="intro row">
     <div>
       <h1>HTML 标签示例</h1>
-      <p>23 个 ECharts 示例，切换 HTML 快照和原生标签，查看对应的 TypeScript 源码。</p>
+      <p>24 个 ECharts 示例，切换 HTML 快照和原生标签，查看对应的 TypeScript 源码。</p>
     </div>
     <div class="actions">
       <button id="change"><svg viewBox="0 0 24 24"><path d="M20 10a8 8 0 0 0-14-4L3 9m0-6v6h6M4 14a8 8 0 0 0 14 4l3-3m0 6v-6h-6"/></svg>更新数据</button>
@@ -53,7 +54,30 @@
           <button id="richMode" aria-pressed="false">原生标签</button>
         </div>
       </div>
+      <div id="avoidControls" hidden>
+        <div class="station-row">
+          <label class="avoid-switch"><input id="avoidEnabled" type="checkbox" role="switch" checked>自动避让</label>
+          <label>站点<select id="stationCount"><option>50</option><option selected>100</option><option>250</option><option>500</option><option>1000</option></select></label>
+          <label>间距<input id="stationGap" type="range" min="0" max="20" value="5"><output id="gapValue" for="stationGap">5 px</output></label>
+          <label>方向<select id="stationDirection"><option value="all">四向</option><option value="vertical">上下</option><option value="horizontal">左右</option><option value="original">仅原位</option></select></label>
+          <label>优先级<select id="stationPriority"><option value="high">客流高优先</option><option value="low">客流低优先</option><option value="index">数据顺序</option></select></label>
+        </div>
+        <div class="station-row">
+          <label><input type="checkbox" id="stationBoxes">碰撞框</label>
+          <label><input type="checkbox" id="stationPaths">移动轨迹</label>
+          <button id="stationZoomIn">放大</button><button id="stationReset">重置视图</button>
+        </div>
+      </div>
       <div id="chart" style="position:relative" role="img" aria-label="正在加载图表"></div>
+      <div id="avoidReport" hidden>
+        <div id="guideKey"></div>
+        <div class="station-summary" role="status">
+          <span>已显示 <b id="stationVisible">—</b></span>
+          <span>已移动 <b id="stationMoved">—</b></span>
+          <span>已隐藏 <b id="stationHidden">—</b></span>
+          <span>布局耗时 <b id="stationTime">—</b></span>
+        </div>
+      </div>
       <div id="detail" role="status" hidden></div>
       <div class="metrics row">
         <div><span id="status" role="status">正在初始化…</span><span id="stats"></span></div>

@@ -45,7 +45,7 @@
 
   function showChart() {
     if (file === 'demo.css') {
-      const markers = { people: '.cast-card {', stocks: '.stock-tile {', kpi: '.metric-card {',
+      const markers = { avoidance: '.station-tile {', people: '.cast-card {', stocks: '.stock-tile {', kpi: '.metric-card {',
         graph: '.ehl-person {', calendar: '.ehl-day {',
         components: '.component-label {', interactive: '.channel-tile {' };
       const marker = markers[location.hash.slice(1)];
@@ -62,9 +62,13 @@
     locate('// ' + chartButton.textContent);
   }
 
+  function sourceBase() {
+    return location.hash === '#avoidance' && isScene() ? 'avoidance' : isScene() ? 'scenes' : 'demo';
+  }
+
   function showFile(name) {
-    if (/^(demo|scenes)\./.test(name)) {
-      const base = isScene() ? 'scenes' : 'demo';
+    if (/^(demo|scenes|avoidance)\./.test(name)) {
+      const base = sourceBase();
       for (const button of files) {
         if (button.dataset.file !== 'demo.css') {
           button.textContent = button.dataset.file = base + button.dataset.file.slice(-3);
@@ -106,6 +110,7 @@
   if (chartButton) chartButton.onclick = showChart;
   if (shortcuts) document.getElementById('tileSource').onclick = () => locate(file.startsWith('benchmark.') ? 'const templates'
     : location.hash === '#people' ? 'function characterTile(' : location.hash === '#stocks' ? 'function stockTile('
+    : location.hash === '#avoidance' ? 'function stationTile('
     : location.hash === '#kpi' ? 'function metricTile('
     : location.hash === '#graph' ? 'function person(' : location.hash === '#calendar' ? 'function day('
     : isSeries() ? 'function render(' : location.hash === '#interactive' ? 'const channelTile'
@@ -116,7 +121,7 @@
   }
   window.addEventListener('hashchange', () => {
     if (panel.hidden) return;
-    if (isScene() !== files[0].dataset.file.startsWith('scenes.')) showFile(file);
+    if (chartButton && !files[0].dataset.file.startsWith(sourceBase() + '.')) showFile(file);
     else showChart();
   });
   copy.onclick = async () => {

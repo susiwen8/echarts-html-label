@@ -125,6 +125,9 @@ var EChartsHtmlLabel = (() => {
   }
   function placeLabels(entries, zr, undo) {
     const stats = { moved: 0, hidden: 0 };
+    const trace = entries.some(e => e.options?.diagnostics);
+    const start = trace ? performance.now() : 0;
+    if (trace) stats.diagnostics = { elapsedMs: 0, placements: [] };
     const width = zr.getWidth?.(), height = zr.getHeight?.();
     if (!width || !height) return stats;
     const occupied = occupancy(width, height);
@@ -135,8 +138,10 @@ var EChartsHtmlLabel = (() => {
       const matrix = text.getComputedTransform?.() ?? identity;
       const box = bounds(text, matrix);
       if (!box) continue;
-      if (!options?.avoidOverlap) occupied(box, 0, true);
-      else moving.push({ entry, options, box, matrix });
+      if (!options?.avoidOverlap) {
+        occupied(box, 0, true);
+        if (options?.diagnostics) stats.diagnostics.placements.push({ componentIndex: entry.componentIndex, dataIndex: entry.dataIndex, original: box, placed: box });
+      } else moving.push({ entry, options, box, matrix });
     }
     moving.sort((a, b) => b.entry.priority - a.entry.priority);
     for (const { entry, options, box, matrix } of moving) {
@@ -172,10 +177,12 @@ var EChartsHtmlLabel = (() => {
           stats.moved++;
         }
         occupied(rect, gap, true);
+        if (options?.diagnostics) stats.diagnostics.placements.push({ componentIndex: entry.componentIndex, dataIndex: entry.dataIndex, original: box, placed: rect });
         placed = true;
         break;
       }
       if (!placed) {
+        if (options?.diagnostics) stats.diagnostics.placements.push({ componentIndex: entry.componentIndex, dataIndex: entry.dataIndex, original: box, placed: options.overflow === 'keep' ? box : null });
         if (options.overflow === "keep") occupied(box, gap, true);
         else {
           hide(text, undo);
@@ -185,6 +192,7 @@ var EChartsHtmlLabel = (() => {
         }
       }
     }
+    if (stats.diagnostics) stats.diagnostics.elapsedMs = performance.now() - start;
     return stats;
   }
   function layoutSnapshots(entries, api, undo, stale) {
@@ -1183,8 +1191,7 @@ var EChartsHtmlLabel = (() => {
         owner.undo.push(patch(item, tiles));
         if (tiles.normal) {
           const { rule, params } = item.targets.normal;
-          entries.push({
-            text: item.text,
+          entries.push({ componentIndex: params.componentIndex, dataIndex: params.dataIndex, text: item.text,
             host: item.host,
             point: params.labelRole !== "edgeLabel",
             graph: params.seriesType === "graph",
@@ -1195,7 +1202,7 @@ var EChartsHtmlLabel = (() => {
         }
       }
       api.updateLabelLayout?.();
-      if (entries.some((e) => e.options?.avoidOverlap)) {
+      if (entries.some((e) => e.options?.avoidOverlap || e.options?.diagnostics)) {
         batch.result.layout = layoutSnapshots(entries, api, owner.undo, stale);
       }
       if (!stale()) zr.refreshImmediately();
@@ -1835,7 +1842,7 @@ var EChartsHtmlLabel = (() => {
         const list = Array.isArray(rules) ? rules : [rules];
         const series = sources(option);
         const useLayout = list.length && (options.afterLayout || list.some((rule) => {
-          if (rule.placeholder || rule.labelRole || rule.htmlLayout?.avoidOverlap) return true;
+          if (rule.placeholder || rule.labelRole || rule.htmlLayout?.avoidOverlap || rule.htmlLayout?.diagnostics) return true;
           if (rule.target && rule.target !== "series") return false;
           const s = series[rule.seriesIndex ?? 0];
           if (!s) return false;

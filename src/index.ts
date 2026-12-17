@@ -1,5 +1,5 @@
-import type { HtmlLayout } from './layout.js';
-export type { HtmlLayout, HtmlPosition } from './layout.js';
+import type { HtmlLayout, LayoutStats } from './layout.js';
+export type { HtmlLayout, HtmlPosition, LayoutStats } from './layout.js';
 import { layoutController } from './declarative.js';
 import type { LabelComponent } from './component.js';
 export type { LabelComponent } from './component.js';
@@ -109,7 +109,7 @@ export interface Result {
   reason?: 'disabled' | 'unsupported' | 'limit' | 'empty' | 'timeout' | 'error';
   error?: unknown;
   /** Screen-space layout counts for opted-in HTML labels. */
-  layout?: { moved:number; hidden:number };
+  layout?: LayoutStats;
   /** Only present for failed or over-budget templates. */
   issues?: LabelIssue[];
 }
@@ -591,7 +591,7 @@ export function createHtmlLabels(chart: Chart, options: Options = {}) {
       const list = Array.isArray(rules) ? rules : [rules];
       const series = sources(option);
       const useLayout = list.length && (options.afterLayout || list.some(rule=>{
-        if (rule.placeholder || rule.labelRole || rule.htmlLayout?.avoidOverlap) return true;
+        if (rule.placeholder || rule.labelRole || rule.htmlLayout?.avoidOverlap || rule.htmlLayout?.diagnostics) return true;
         if (rule.target && rule.target!=='series') return false;
         const s = series[rule.seriesIndex ?? 0];
         if (!s) return false;

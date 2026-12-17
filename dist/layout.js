@@ -107,6 +107,9 @@ function move(entry, delta, dx, dy, undo) {
 }
 export function placeLabels(entries, zr, undo) {
     const stats = { moved: 0, hidden: 0 };
+    const trace = entries.some(e => e.options?.diagnostics);
+    const start = trace ? performance.now() : 0;
+    if (trace) stats.diagnostics = { elapsedMs: 0, placements: [] };
     const width = zr.getWidth?.(), height = zr.getHeight?.();
     if (!width || !height)
         return stats;
@@ -120,9 +123,10 @@ export function placeLabels(entries, zr, undo) {
         const box = bounds(text, matrix);
         if (!box)
             continue;
-        if (!options?.avoidOverlap)
+        if (!options?.avoidOverlap) {
             occupied(box, 0, true);
-        else
+            if (options?.diagnostics) stats.diagnostics.placements.push({ componentIndex: entry.componentIndex, dataIndex: entry.dataIndex, original: box, placed: box });
+        } else
             moving.push({ entry, options, box, matrix });
     }
     moving.sort((a, b) => b.entry.priority - a.entry.priority);
@@ -173,10 +177,12 @@ export function placeLabels(entries, zr, undo) {
                 stats.moved++;
             }
             occupied(rect, gap, true);
+            if (options?.diagnostics) stats.diagnostics.placements.push({ componentIndex: entry.componentIndex, dataIndex: entry.dataIndex, original: box, placed: rect });
             placed = true;
             break;
         }
         if (!placed) {
+            if (options?.diagnostics) stats.diagnostics.placements.push({ componentIndex: entry.componentIndex, dataIndex: entry.dataIndex, original: box, placed: options.overflow === 'keep' ? box : null });
             if (options.overflow === 'keep')
                 occupied(box, gap, true);
             else {
@@ -188,6 +194,7 @@ export function placeLabels(entries, zr, undo) {
             }
         }
     }
+    if (stats.diagnostics) stats.diagnostics.elapsedMs = performance.now() - start;
     return stats;
 }
 // A snapshot can arrive before an animated symbol reaches its destination.

@@ -5,12 +5,13 @@ const scenes = (() => {
   type Chart = import('echarts').ECharts;
   type Frame = { width:number; height:number; small:boolean; batch:number; focus:number; html:boolean };
   const info = {
+    avoidance: ['自动避让', '站点客流与标签避让', '每小时客流量', '滚轮缩放、拖动平移。关闭避让可对比原始位置，开启轨迹可查看移动方向。耗时仅统计布局计算。'],
     people: ['人物关系网络', '三国人物关系网络', '魏、蜀、吴 · 9 位人物', '连线徽章自动避让人物名片。点击人物高亮直接关系，再点一次还原。人物关系取自三国故事，按不同历史时期的联系简化展示。'],
     stocks: ['股票行情 Treemap', '美股板块行情', '面积代表市值 · 红涨绿跌', '区块按模拟市值分配面积，板块涨跌幅按市值加权。悬停或轻触个股查看报价，更新数据可切换行情。'],
     kpi: ['综合 KPI 看板', '综合 KPI 数据看板', '电商经营 · 近 7 天', '四项指标与上一周比较。移动到趋势线上查看逐日销售额，更新数据可切换至相邻一周。']
   };
   type Id = keyof typeof info;
-  const backgrounds = { people:'#faf8f1', stocks:'#101b2b', kpi:'#f3f6fc' };
+  const backgrounds = { avoidance:'#f7f9fe', people:'#faf8f1', stocks:'#101b2b', kpi:'#f3f6fc' };
   const font = 'system-ui, "PingFang SC", sans-serif';
   function el(tag:string, content='', cls='') {
     const element = document.createElement(tag);
@@ -330,6 +331,7 @@ const scenes = (() => {
   }
   const narrow=(width:number)=>width<690;
   function option(id:Id,chart:Chart,html:boolean,batch:number,focus:number) {
+    if (id==='avoidance') return avoidance.option(html);
     const width=chart.getWidth(),height=chart.getHeight();
     const scene={people,stocks,kpi}[id]({width,height,small:narrow(width),html,batch,focus});
     return {...scene,animation:false,htmlLabels:{pixelRatio:3}};

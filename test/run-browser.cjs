@@ -56,14 +56,15 @@ async function check(browser, fallback, requireNative) {
     gallery.hash='people';
     await page.goto(gallery.href);
     await page.evaluate(()=>window.initialRender);
-    for (const id of ['people','stocks','kpi']) {
+    for (const id of ['people','stocks','kpi','avoidance']) {
       await page.locator('#examples a[href="#'+id+'"]').click();
       await page.waitForFunction(id=>document.querySelector('#examples [aria-current]')?.hash==='#'+id
         && !document.getElementById('save').disabled,id);
+      if (id==='avoidance') assert.ok(await page.locator('#avoidEnabled').isDisabled());
       assert.ok(await page.locator('#cssMode').isDisabled());
       assert.equal(await page.locator('#status').getAttribute('data-mode'),'native');
       assert.match(await page.locator('#notice').textContent(),/不支持 HTML-in-Canvas/);
-      assert.equal(await page.locator('[data-ehl-layer],[data-ehl-viewport],.cast-card,.stock-tile,.metric-card').count(),0);
+      assert.equal(await page.locator('[data-ehl-layer],[data-ehl-viewport],.cast-card,.stock-tile,.metric-card,.station-tile').count(),0);
     }
     console.log('PASS featured scenes without HTML-in-Canvas');
   }
@@ -152,7 +153,7 @@ async function checkDemo(browser) {
     await page.evaluate(()=>window.initialRender);
     assert.match(await stats.textContent(), /新绘制 28/);
     const ids=await page.locator('#examples a').evaluateAll(links=>links.map(link=>link.hash));
-    assert.equal(new Set(ids).size,23);
+    assert.equal(new Set(ids).size,24);
     assert.equal(await page.locator('a[href*="series.html"]').count(),0);
     const instance=await page.evaluateHandle(()=>echarts.getInstanceByDom(document.getElementById('chart')));
     for (const id of ids) {
@@ -254,6 +255,65 @@ async function checkDemo(browser) {
     assert.equal(await page.locator('[data-file][aria-pressed=true]').getAttribute('data-file'), 'demo.ts');
     assert.match(await line.textContent(),/柱状图配置/);
     console.log('PASS featured scenes, selection, market and KPI updates, cache, source, modes and PNG');
+
+    const report = async () => {
+      await ready('avoidance');
+      return page.evaluate(async c=>{
+        const {layout}=await EChartsHtmlLabel.whenHtmlLabelsReady(c);
+        const items=layout.diagnostics.placements;
+        const rects=items.map(p=>p.placed).filter(Boolean);
+        const overlap=rects.some((a,i)=>rects.slice(i+1).some(b=>a.x<b.x+b.width && b.x<a.x+a.width
+          && a.y<b.y+b.height && b.y<a.y+a.height));
+        return {count:items.length,visible:rects.length,overlap,moved:layout.moved,hidden:layout.hidden,
+          zoom:c.getOption().dataZoom[0].start,first:items[0].dataIndex};
+      },instance);
+    };
+    const guides=()=>page.evaluate(c=>c.getZr().storage.getDisplayList(true)
+      .filter(el=>el.parent?.name==='avoidance-guides').length,instance);
+    await page.locator('#examples a[href="#avoidance"]').click();
+    const initial=await report();
+    assert.equal(initial.count,100);
+    assert.ok(!initial.overlap && initial.moved>0 && initial.hidden>0);
+    assert.equal(initial.visible+initial.hidden,100);
+    assert.equal(await page.locator('#stationVisible').textContent(),String(initial.visible));
+    assert.match(await page.locator('#stationTime').textContent(),/ms/);
+    assert.equal(await page.locator('[data-file][aria-pressed=true]').getAttribute('data-file'),'avoidance.ts');
+    assert.match(await line.textContent(),/自动避让配置/);
+    await page.locator('#tileSource').click();
+    assert.match(await line.textContent(),/function stationTile/);
+    const original=await series();
+    await page.locator('#avoidEnabled').click();
+    const off=await report();
+    assert.ok(off.overlap && off.moved===0 && off.hidden===0 && off.visible===100);
+    assert.deepEqual(await series(),original);
+    await page.locator('#avoidEnabled').click();
+    await ready('avoidance');
+    await page.locator('#stationDirection').selectOption('original');
+    assert.equal((await report()).moved,0);
+    await page.locator('#stationPriority').selectOption('low');
+    assert.notEqual((await report()).first,initial.first);
+    await page.locator('#stationDirection').selectOption('all');
+    await ready('avoidance');
+    await page.locator('#stationBoxes').check();
+    assert.equal(await guides(),100);
+    await page.locator('#stationPaths').check();
+    assert.ok(await guides()>100);
+    await page.locator('#stationZoomIn').click();
+    const zoomed=await report();
+    assert.ok(zoomed.zoom>0 && zoomed.count<100);
+    await page.locator('#stationGap').fill('12');
+    assert.equal((await report()).zoom,zoomed.zoom);
+    await page.locator('#stationReset').click();
+    assert.equal((await report()).zoom,0);
+    await page.locator('#stationCount').selectOption('1000');
+    const dense=await report();
+    assert.ok(dense.count===1000 && dense.hidden>0 && !dense.overlap);
+    await page.locator('#examples a[href="#people"]').click();
+    await ready('people');
+    assert.ok(await page.locator('#avoidControls').isHidden());
+    assert.equal(await guides(),0);
+    assert.equal(await page.locator('[data-file][aria-pressed=true]').getAttribute('data-file'),'scenes.ts');
+    console.log('PASS avoidance controls, measured boxes, zoom, dense layout, source and cleanup');
   } finally {
     await page.close();
   }

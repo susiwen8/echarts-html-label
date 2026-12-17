@@ -1,5 +1,5 @@
-import type { HtmlLayout } from './layout.js';
-export type { HtmlLayout, HtmlPosition } from './layout.js';
+import type { HtmlLayout, LayoutStats } from './layout.js';
+export type { HtmlLayout, HtmlPosition, LayoutStats } from './layout.js';
 import type { LabelComponent } from './component.js';
 export type { LabelComponent } from './component.js';
 /** Structural types let the same package work with echarts/core and full builds. */
@@ -111,10 +111,7 @@ export interface Result {
     reason?: 'disabled' | 'unsupported' | 'limit' | 'empty' | 'timeout' | 'error';
     error?: unknown;
     /** Screen-space layout counts for opted-in HTML labels. */
-    layout?: {
-        moved: number;
-        hidden: number;
-    };
+    layout?: LayoutStats;
     /** Only present for failed or over-budget templates. */
     issues?: LabelIssue[];
 }
