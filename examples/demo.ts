@@ -1,5 +1,5 @@
 // index.html loads both libraries as browser globals.
-declare const echarts: typeof import('echarts');
+const charts = (window as unknown as {echarts:typeof import('echarts')}).echarts;
 declare const EChartsHtmlLabel: typeof import('echarts-html-label');
 type EChartsOption = import('echarts').EChartsOption;
 type LabelRenderer = import('echarts-html-label').LabelRenderer;
@@ -7,8 +7,8 @@ type LabelRule = import('echarts-html-label').LabelRule;
 
 const $ = (id: string) => document.getElementById(id)!;
 const button = (id: string) => document.querySelector<HTMLButtonElement>('#' + id)!;
-echarts.use(EChartsHtmlLabel.install);
-const chart = echarts.init($('chart'), null, { renderer: 'canvas', devicePixelRatio: 2 });
+charts.use(EChartsHtmlLabel.install);
+const chart = charts.init($('chart'), null, { renderer: 'canvas', devicePixelRatio: 2 });
 const { createHtmlLabels, supportsHtmlLabels } = EChartsHtmlLabel;
 let labels: ReturnType<typeof createHtmlLabels> | undefined;
 const supported = supportsHtmlLabels();
@@ -204,7 +204,7 @@ function componentOption(items: Channel[]): EChartsOption {
       type: 'line', name: '新增用户', data: items.map(item => item.users),
       symbol: 'circle', symbolSize: 9, smooth: .24, lineStyle: { width: 3 },
       itemStyle: { color: '#5955ed' },
-      areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+      areaStyle: { color: new charts.graphic.LinearGradient(0, 0, 0, 1, [
         { offset: 0, color: '#5955ed44' }, { offset: 1, color: '#5955ed04' }
       ]) },
       markPoint: {
@@ -230,7 +230,10 @@ const componentRenderer: LabelRenderer = ({ target, name, value, dataIndex }) =>
 };
 
 const componentRules: LabelRule[] = (['title', 'subtext', 'legend', 'xAxis', 'markPoint', 'markLine'] as const)
-  .map(target => ({ target, cache: 'auto', render: componentRenderer }));
+  .map(target => ({
+    target, render: componentRenderer,
+    key: ({ dataIndex, name, value }) => JSON.stringify([dataIndex, name, value])
+  }));
 
 function makeOption(type: ChartType, items: Channel[]): EChartsOption {
   if (type === 'interactive') return interactiveOption(items);
@@ -282,7 +285,7 @@ function makeOption(type: ChartType, items: Channel[]): EChartsOption {
         borderRadius: compact ? [0, 7, 7, 0] : [9, 9, 0, 0],
         color: params => {
           const color = colors[params.dataIndex];
-          return new echarts.graphic.LinearGradient(0, 0, compact ? 1 : 0, compact ? 0 : 1, [
+          return new charts.graphic.LinearGradient(0, 0, compact ? 1 : 0, compact ? 0 : 1, [
             { offset: 0, color: compact ? color + '99' : color },
             { offset: 1, color: compact ? color : color + '99' }
           ]);
@@ -376,7 +379,7 @@ const seriesExamples = (() => {
     children:children.map(([name,value])=>({name,value}))
   });
   const districts=['湖滨','科创','文体','商街'];
-  echarts.registerMap('campus',{type:'FeatureCollection',features:districts.map((name,i)=>{
+  charts.registerMap('campus',{type:'FeatureCollection',features:districts.map((name,i)=>{
     const x=i%2, y=Math.floor(i/2);
     return {type:'Feature' as const,properties:{name},geometry:{type:'Polygon' as const,
       coordinates:[[[x,y],[x,y+1],[x+1,y+1],[x+1,y],[x,y]]]}};
@@ -532,22 +535,29 @@ function currentChart(): ExampleId {
 
 async function renderExample(type: ExampleId, patch: boolean) {
   if (isSeries(type)) {
-    // Release any live labels, tick observers and pending controller jobs.
+    // Release tick observers and pending controller jobs.
     labels?.dispose();
     labels = undefined;
     const option = seriesExamples.option(type);
     chart.setOption({...option, animation: false, color: seriesExamples.colors}, {notMerge: true});
     return EChartsHtmlLabel.whenHtmlLabelsReady(chart);
   }
-  labels ??= createHtmlLabels(chart, {pixelRatio: 3});
   const items = makeChannels(type);
   $('chart').setAttribute('aria-label', examples[type][1] + '。' + items.map(
     d => d.name + ' ' + d.users + ' 人，' + (type === 'components' ? '目标 700 人' : type === 'bar' ? '环比 ' + d.change
       : type === 'pie' ? '占比 ' + d.percent : '访问 ' + d.visits + ' 人，转化率 ' + d.percent)
   ).join('。'));
   const option = makeOption(type, items);
+  if (type === 'components') {
+    labels?.dispose();
+    labels = undefined;
+    const htmlLabels = { pixelRatio: 3, rules: html ? componentRules : [] };
+    chart.setOption({ ...option, htmlLabels }, { notMerge: true });
+    return EChartsHtmlLabel.whenHtmlLabelsReady(chart);
+  }
+  labels ??= createHtmlLabels(chart, {pixelRatio: 3});
   const rule: LabelRule | LabelRule[] = type === 'interactive' ? interactiveRules
-    : type === 'components' ? componentRules : type === 'bar' ? {
+    : type === 'bar' ? {
     cache: 'auto',
     render: barTile,
     states: { emphasis: barTile, select: barTile, blur: barTile }

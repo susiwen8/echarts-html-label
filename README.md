@@ -22,7 +22,7 @@ npm install echarts@6 github:susiwen8/echarts-html-label
 npm install echarts@6 ./echarts-html-label-0.1.0.tgz
 ```
 
-## 声明式系列标签
+## 声明式标签
 
 [在线切换 Vue、React、Svelte 和两种接入方式](https://susiwen8.github.io/echarts-html-label/frameworks.html)。页面默认使用声明式 API，展开「查看示例源码」后选择 `main.ts` 可直接定位到配置。
 
@@ -70,12 +70,49 @@ if (result.mode !== 'cancelled') {
 | `htmlCache` | 默认不自动缓存。设为 `'auto'` 后根据函数身份和参数复用，建议保持函数引用稳定。设为 false 同时禁用手动键。 |
 | `htmlKey`、`htmlVersion` | 手动键函数返回字符串或数字，需覆盖组件和内容依赖。外部主题、语言等变化时更新版本号或键。 |
 | `htmlWidth`、`htmlHeight` | 可选的正整数 CSS 像素尺寸，未设置时测量实际内容。 |
+| `htmlVisible`、`htmlFilter`、`htmlPriority` | 与规则的 `visible`、`filter`、`priority` 相同。每个标签在渲染各状态前只判断一次。 |
 | `htmlPlaceholder` | 等待期间默认显示原生标签。可选 `'hidden'` 或 `'previous'`，后者在同系列、同渲染函数和同一标签图元复用时显示上一次快照。 |
 
-- 支持下表所列的系列。只处理系列级配置且已有可见标签图元的数据项，跳过 large 和渐进式绘制。布局仍由 ECharts 控制，饼图引导线等几何布局不会按异步快照尺寸完整重算。
+- 支持下表所列的系列。只处理已有可见标签图元的数据项，跳过 large 和渐进式绘制。布局仍由 ECharts 控制，饼图引导线等几何布局不会按异步快照尺寸完整重算。
 - `emphasis.label`、`select.label` 和 `blur.label` 可分别提供 `htmlFormatter`，未提供时默认沿用正常态快照。可用 `renderMode: 'native'` 或原生 formatter 覆盖某个状态。快照不保留 DOM 事件或框架订阅。
 - 继续使用原生 merge、resize、dataZoom 和 lazyUpdate。导出前等待 `whenHtmlLabelsReady(chart)`，连续更新时跟随最新一轮。它只等待标签，图表动画另行处理。返回值包含模式、绘制数、复用数和可选的逐项错误。浏览器不支持时不会调用 HTML 工厂或挂载组件。
-- 每轮默认最多处理 5,000 个数据项、512 个新快照，位图预算 32 MiB。超限部分保留原生标签。需要自定义预算或绘制坐标轴、图例、标题等组件时使用下方命令式接口。两种接口应避免同时管理同一标签。
+- 每轮默认最多处理 5,000 个数据项、512 个新快照，位图预算 32 MiB。超限部分保留原生标签。可通过顶层 `htmlLabels` 自定义预算。两种接口应避免同时管理同一标签。
+
+### 在两套 API 中复用规则
+
+[组合图](https://susiwen8.github.io/echarts-html-label/#components) 使用顶层 `htmlLabels.rules` 为标题、副标题、图例、坐标轴、标注点和标注线绘制快照。它接受与命令式控制器相同的 `LabelRule[]`。同一系列、同一标签位置的规则优先于内联 `htmlFormatter`，不要重复指定规则。用空数组移除顶层规则。
+
+```ts
+import type { LabelRule, HtmlEChartsOption } from 'echarts-html-label';
+import { install, createHtmlLabels, whenHtmlLabelsReady } from 'echarts-html-label';
+
+echarts.use(install);
+const chart = echarts.init(container);
+const rules: LabelRule[] = [
+  { target: 'title', render: p => p.name },
+  { target: 'xAxis', render: p => p.name },
+  { target: 'series', cache: 'auto', filter: p => Number(p.value) > 20,
+    priority: p => Number(p.value), render: p => String(p.value) }
+];
+const option: HtmlEChartsOption = {
+  title: { text: '销售额' }, xAxis: { type: 'category', data: ['A', 'B'] }, yAxis: {},
+  series: [{ type: 'bar', label: { show: true }, data: [10, 35] }]
+};
+const budget = { maxLabels: 80, maxCacheEntries: 128 };
+
+// 声明式
+chart.setOption({ ...option, htmlLabels: { ...budget, rules } });
+await whenHtmlLabelsReady(chart);
+
+// 命令式示例使用另一个实例，传入同一组规则
+const labels = createHtmlLabels(otherChart, { ...budget, afterLayout: true });
+await labels.setOption(option, rules);
+// 销毁 otherChart 前调用 labels.dispose()
+```
+
+声明式 API 和命令式 `afterLayout: true` 都读取 ECharts 计算后的数据和文字图元，支持转换后的 dataset、数值刻度、树形子节点和各系列的专用标签位置。请显式开启原生标签（如 `label.show: true`）。不支持 HTML-in-Canvas 时会保留这些原生标签。命令式提交需要立即取得图元，因此会关闭该次 `lazyUpdate`。对两种方式都建议在初始化前注册 `install`，这样缩放、图例切换和 resize 后会自动更新。未注册时，命令式布局后绘制只在显式提交时执行。
+
+简单系列默认仍在提交前生成富文本快照，支持原来的增量更新。命令式遇到专用系列、派生 dataset、显式 `labelRole` 或 `placeholder` 时，整批自动切到布局后绘制。请修改原始 dataset 的行，再让 ECharts 重新计算派生数据。
 
 ### 支持的系列与标签位置
 
@@ -92,7 +129,7 @@ if (result.mode !== 'cancelled') {
 | radar | label | 每个可见指标独立调用。value 保留完整数据，dimensionIndex、indicatorName 和 dimensionValue 标识当前指标。 |
 | gauge | title、detail | 分别控制名称和读数。开启图表动画并启用 detail.valueAnimation 时数值保持原生，避免与逐帧插值冲突。 |
 
-回调中的 `labelRole` 表示具体入口。手动缓存键会按入口与雷达指标隔离。依赖尺寸、内容或外部主题时请把它们纳入手动键，或使用自动缓存。雷达图和仪表盘读取 ECharts 6 的内部指标与文字图元，找不到对应图元时保留原生标签。
+回调中的 `labelRole` 表示具体入口。手动缓存键会按入口与雷达指标隔离。依赖尺寸、内容或外部主题时请把它们纳入手动键，或使用自动缓存。雷达图按完整的指标顺序匹配图元，仪表盘按数据行和可见的标题、读数匹配文字。图元缺失或数量不符时保留原生标签。模型、组件视图、标注模型访问器以及部分图元分组仍依赖 ECharts 6 的实现，已集中在 src/hosts.ts，轴刻度和散点视口另有独立适配。
 
 ```ts
 const radar = {
@@ -322,7 +359,7 @@ const png = chart.getDataURL({ pixelRatio: 2 });
 
 为 value 类型的 xAxis 或 yAxis 设置 `ticks: 'auto'`，扩展会先提交原生刻度，再读取 ECharts 已计算的数值，异步绘制并静默合并轴标签。缩放或 resize 导致刻度集合变化时自动更新，不重置滑块位置。回调的 value 是数字，dataIndex 是本轮刻度下标。若内容只依赖刻度值，建议用该值作为 key。
 
-该模式依赖 ECharts 6 的轴模型和 scale 接口，已在 6.1.0 验证。接口缺失时保留原生刻度。暂不处理 time 和 log 类型。数值轴在第二批使用剩余的标签、位图和字节预算，失败回退以批次为单位。开启数值刻度时，首次提交需要同步获取几何信息，会关闭该次 lazyUpdate。程序触发缩放后可用 `await labels.whenReady()` 等待标签更新，动画结束仍由 ECharts 的 finished 事件判断。
+提交前绘制模式依赖 ECharts 6 的轴模型和 scale 接口，已在 6.0.0、6.1.0 验证。接口缺失时保留原生刻度。暂不处理 time 和 log 类型。数值轴在第二批使用剩余的标签、位图和字节预算，失败回退以批次为单位。开启数值刻度时，首次提交需要同步获取几何信息，会关闭该次 lazyUpdate。程序触发缩放后可用 `await labels.whenReady()` 等待标签更新，动画结束仍由 ECharts 的 finished 事件判断。
 
 ## 组件标签
 
@@ -396,6 +433,8 @@ await labels.setOption({
 | key(params) | 字符串或有限数字，相同系列、状态、版本、尺寸和键可共享位图。手动键优先于自动键 |
 | cache | `'auto'` 复用相同渲染函数、索引和可序列化参数对应的结果。`false` 关闭缓存和去重。未指定 key 或自动缓存时始终重新绘制 |
 | version | 模板版本号或字符串。依赖外部变量、主题或自定义 CSS 时可主动更新版本 |
+| labelRole | 指定 label、upperLabel、title 或 detail。仪表盘默认 detail，其余系列默认 label |
+| placeholder | 对应 htmlPlaceholder，支持 native、hidden 和 previous |
 | filter / visible | 返回 false 时保留原生标签，不占用预算。visible 可传入业务视口判断 |
 | priority | 返回有限数字，值越大越优先。同分按原顺序处理 |
 
@@ -407,6 +446,7 @@ await labels.setOption({
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
+| afterLayout | 自动选择 | 设为 true 时整批使用布局后的图元，只用于命令式控制器 |
 | pixelRatio | 设备像素比，最高 3 | 可指定 0 到 8 之间的正数，包括 8。建议不小于导出倍率 |
 | maxLabels | 5000 | 每批允许使用 HTML 的数据行数。原默认值为 200 |
 | maxUniqueLabels | 512 | 每批新绘制位图的上限，状态分别计数，命中缓存和批内去重不占用此额度 |
@@ -426,8 +466,8 @@ await labels.setOption({
 
 ## 已验证范围和限制
 
-- Chrome 158/159、ECharts 6.1.0 的柱状图、饼图和散点图，含显式 series.data。SVG、无 DOM 环境及不支持 API 的浏览器保留原生配置。请为需要回退的系列显式设置 label.show 和 formatter。
-- 只处理提供了规则的目标。系列数据支持标量、数组和带 value 的对象。显式隐藏的标签、null 数据和 '-' 保持不变。不自动展开 transform 结果、typed array、树形子节点。显式关闭的图例和超出明确数值坐标轴范围的普通散点、折线点会跳过。交互缩放后如需重新筛选，请更新 visible 并重新提交。
+- 兼容性测试覆盖 ECharts 6.0.0 和 6.1.0。SVG、无 DOM 环境及不支持 API 的浏览器保留原生配置。请为需要回退的系列显式设置 label.show 和 formatter。
+- 只处理提供了规则的目标。系列数据支持标量、数组和带 value 的对象。显式隐藏的标签、null 数据和 '-' 保持不变。提交前绘制不自动展开 transform 结果、typed array、树形子节点。显式关闭的图例和超出明确数值坐标轴范围的普通散点、折线点会跳过。提交前绘制如需在缩放后重新筛选，请更新 visible 并重新提交。
 - 以 ECharts 的富文本图片片段承载位图，保留 ECharts 的布局和事件机制。快照不响应内部 DOM 事件。启用标签时预留 htmlTile 富文本样式名。
 - 辅助 Canvas 临时挂载到当前文档 body。使用全局类名或内联样式，避免依赖图表容器祖先选择器。外部资源受浏览器绘制和跨域策略限制。需要外阴影时给卡片内部留白。
 - 自动尺寸适合自然布局和明确设置宽度的子元素。绝对定位元素无法撑开父容器，需指定宽高。位图宽高任一边超过 8192 像素将回退。大量高频标签宜用 filter 筛选重点项。
@@ -449,5 +489,13 @@ npm pack
 - 打开 test/browser.html 运行真实浏览器检查。支持的浏览器会验证标签尺寸、PNG 像素、切换、竞争更新、饼图、散点图、SVG 和资源释放。不支持时仅检查原生回退。
 - GitHub Actions 在 Chrome、Chromium、Firefox、WebKit 运行浏览器用例。Chrome 必须通过原生绘制和强制回退，其余引擎按能力检查。发布 Pages 前必须通过全部检查。可用 `npm install --no-save --package-lock=false playwright@1.62.0` 和 `node test/run-browser.cjs chrome` 在安装了 Chrome 的本机复测。
 - src/index.ts 是公开入口，viewport.ts 将图集快照交给 ZRender 绘制，ticks.ts 隔离轴模型适配。TypeScript 输出 ESM 和声明，esbuild 打包 CommonJS 与全局脚本。
+
+### 兼容性与内存回归
+
+- 每次提交在 Chrome 上分别安装 ECharts 6.0.0、6.1.0，检查宿主版本，执行严格类型检查、Node 测试、浏览器测试与 60 秒压力测试。6.1.0 另跑 Chromium、Firefox 和 WebKit。各版本按实际能力验证原生快照或回退。
+- `test/parity.html` 检查组件、转换后的 dataset 和恢复原生配置。`test/series.html` 对照两种 API 的图元参数、快照像素和 resize 缓存。
+- 安装上述 Playwright 后运行 `npm run test:stress -- 180`。预热后，交替执行两种 API 的动画更新、取消、resize、图集渲染及销毁。每 15 秒和结束时通过 Chrome DevTools Protocol 强制 GC，检查弱引用、堆内存、节点及监听器。手动运行 Pages 工作流可设置 `stress_seconds`，默认 600 秒。
+- 采样时，已销毁的图表、控制器和抽样模板必须全部回收。相对预热基线，JS 堆增长达到 12 MiB、DOM 节点增加 150 或监听器增加 40 即失败。这些阈值用于发现回归，无法排除 GPU 资源或更慢的内存增长。
+- 也可以直接打开 `test/stress.html?seconds=180`，该模式验证动画和生命周期，不主动触发 GC。
 
 MIT · 独立扩展，与 Apache 软件基金会无官方隶属关系。

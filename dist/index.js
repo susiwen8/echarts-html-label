@@ -1,3 +1,4 @@
+import { layoutController } from './declarative.js';
 import { createEngine, tileFor, tokenStyle } from './engine.js';
 import { context, positive, reason } from './bitmap.js';
 import { axisPatch, numericRules, watchTicks } from './ticks.js';
@@ -191,7 +192,7 @@ function componentParams(option, target, index, ticks) {
     });
     return params;
 }
-function collect(option, rules, fail, rank, ticks) {
+function collect(option, rules, ticks) {
     const series = sources(option).slice();
     const used = new Set();
     const targets = [];
@@ -213,17 +214,7 @@ function collect(option, rules, fail, rank, ticks) {
             if (ticks && !axis)
                 continue;
             for (const params of componentParams(option, target, si, axis)) {
-                try {
-                    if (rule.visible?.(params) === false || rule.filter?.(params) === false)
-                        continue;
-                    const priority = rule.priority?.(params) ?? 0;
-                    if (!Number.isFinite(priority))
-                        throw new TypeError('Invalid priority');
-                    targets.push({ params, rule, priority });
-                }
-                catch (error) {
-                    fail(params, error);
-                }
+                targets.push({ params, rule });
             }
             continue;
         }
@@ -240,27 +231,17 @@ function collect(option, rules, fail, rank, ticks) {
                 continue;
             const params = parameters(s, names, rows[di], si, di);
             const show = item.label?.show ?? s.label?.show;
-            try {
-                if (!inViewport(option, s, params) || rule.visible?.(params) === false || rule.filter?.(params) === false)
-                    continue;
-                const value = params.encoded.value?.[0] ?? params.encoded.y?.[0] ?? params.value;
-                const priority = rule.priority?.(params) ?? (rank && typeof value === 'number' && Number.isFinite(value) ? value : 0);
-                if (!Number.isFinite(priority))
-                    throw new TypeError('Invalid priority');
-                if (show !== false)
-                    targets.push({ params, rule, priority });
-                for (const state of ['emphasis', 'select', 'blur']) {
-                    if (rule.states?.[state] && (item[state]?.label?.show ?? s[state]?.label?.show ?? show) !== false)
-                        targets.push({ params: { ...params, state }, rule, priority });
-                }
-            }
-            catch (error) {
-                fail(params, error);
+            if (!inViewport(option, s, params))
+                continue;
+            const base = { params, rule };
+            if (show !== false)
+                targets.push(base);
+            for (const state of ['emphasis', 'select', 'blur']) {
+                if (rule.states?.[state] && (item[state]?.label?.show ?? s[state]?.label?.show ?? show) !== false)
+                    targets.push({ params: { ...params, state }, rule, base });
             }
         }
     }
-    if (rank || rules.some(r => r.priority))
-        targets.sort((a, b) => b.priority - a.priority);
     return { series, targets, materialized };
 }
 // Keep the real category and legend names intact for zoom, selection and events.
@@ -476,12 +457,14 @@ function createWriter(base, model, dataset, index) {
 }
 export function createHtmlLabels(chart, options = {}) {
     const engine = createEngine(chart, options, 'controller');
+    const layout = layoutController(chart, engine);
     let active;
     let latest;
     let disposed = false;
     function clearCache() {
         active?.abort();
         watcher?.cancel();
+        layout.cancel();
         staged = undefined;
         engine.invalidate();
     }
@@ -496,13 +479,23 @@ export function createHtmlLabels(chart, options = {}) {
             return { ...original, targets: [],
                 result: { mode: 'native', rendered: 0, reused: 0, reason: 'disabled' } };
         let rows;
-        const batch = await engine.render(fail => {
-            rows = collect(option, rules, fail, options.overflowStrategy === 'priority', ticks);
+        const batch = await engine.render(() => {
+            rows = collect(option, rules, ticks);
             return rows.targets;
         }, signal, reserved);
         const applied = rows && batch.result.mode === 'html'
             ? applyTiles(option, rows.series, batch.targets, rows.materialized) : original;
         return { ...batch, ...applied };
+    }
+    function nextOption(option, targets, opts) {
+        let { next, patches } = applyComponents(option, targets, opts?.notMerge ? [] : previousComponents);
+        if (!opts?.notMerge && previousDatasets.size && next.series) {
+            // Clear the generated series.data on merge when switching back to dataset.
+            const series = sources(next).map((s, i) => previousDatasets.has(i)
+                ? { data: null, dimensions: null, encode: null, ...s } : s);
+            next = { ...next, series: Array.isArray(next.series) ? series : series[0] };
+        }
+        return { next, patches };
     }
     function submit(option, rules, opts) {
         const task = runSubmit(option, rules, opts);
@@ -522,6 +515,31 @@ export function createHtmlLabels(chart, options = {}) {
         active = job;
         try {
             const list = Array.isArray(rules) ? rules : [rules];
+            const series = sources(option);
+            const useLayout = list.length && (options.afterLayout || list.some(rule => {
+                if (rule.placeholder || rule.labelRole)
+                    return true;
+                if (rule.target && rule.target !== 'series')
+                    return false;
+                const s = series[rule.seriesIndex ?? 0];
+                if (!s)
+                    return false;
+                if (!['bar', 'line', 'scatter', 'pie'].includes(s.type))
+                    return true;
+                const ds = s.data == null && array(option.dataset)[datasetIndex(option, s)];
+                return ds && (ds.transform || ds.fromDatasetIndex != null || ds.fromDatasetId != null);
+            }));
+            if (useLayout && layout.available()) {
+                const { next } = nextOption(option, [], opts);
+                const result = await layout.submit(next, list, opts);
+                if (job.signal.aborted || disposed || chart.isDisposed?.())
+                    return { mode: 'cancelled', rendered: 0, reused: 0 };
+                last = { option, rules: list };
+                previousComponents = [];
+                previousDatasets.clear();
+                return result;
+            }
+            layout.release();
             let prepared;
             try {
                 prepared = await prepare(option, list, job.signal);
@@ -531,13 +549,7 @@ export function createHtmlLabels(chart, options = {}) {
             }
             if (job.signal.aborted || disposed || chart.isDisposed?.())
                 return { mode: 'cancelled', rendered: 0, reused: 0 };
-            let { next, patches } = applyComponents(prepared.option, prepared.targets, opts?.notMerge ? [] : previousComponents);
-            if (!opts?.notMerge && previousDatasets.size && next.series) {
-                // Clear the generated series.data on merge when switching back to dataset.
-                const series = sources(next).map((s, i) => previousDatasets.has(i)
-                    ? { data: null, dimensions: null, encode: null, ...s } : s);
-                next = { ...next, series: Array.isArray(next.series) ? series : series[0] };
-            }
+            const { next, patches } = nextOption(prepared.option, prepared.targets, opts);
             // A failed chart commit must not become the base of later patches.
             const axes = numericRules(option, list);
             const watch = axes.length && (prepared.result.mode === 'html' || prepared.result.reason === 'empty');
@@ -622,6 +634,7 @@ export function createHtmlLabels(chart, options = {}) {
                     await latest;
                     continue;
                 }
+                await layout.ready();
                 const current = watcher;
                 const pending = current?.refresh();
                 await pending;
@@ -638,6 +651,7 @@ export function createHtmlLabels(chart, options = {}) {
             previousComponents = [];
             active?.abort();
             staged = undefined;
+            layout.release();
             engine.dispose();
         }
     };

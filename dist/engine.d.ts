@@ -3,7 +3,7 @@ import type { Chart, LabelRule, LabelParams, Options, Result } from './index.js'
 export interface Target {
     params: LabelParams;
     rule: LabelRule;
-    priority: number;
+    base?: Target;
     source?: Task | Tile;
 }
 export declare function tileFor(target: Target): Tile | undefined;
@@ -17,11 +17,11 @@ export declare function tokenStyle({ width, height, image }: Tile): {
     };
 };
 export declare function createEngine(chart: Pick<Chart, 'getDom' | 'getZr'>, options: Options, mode: 'controller' | 'declarative'): {
-    render: (collect: (fail: (p: LabelParams, error: unknown) => void) => Target[], signal: AbortSignal, reserved?: {
+    render: (collect: () => Target[], signal: AbortSignal, reserved?: {
         rows: number;
         bytes: number;
         rendered: number;
-    }) => Promise<{
+    }, defer?: boolean) => Promise<{
         targets: Target[];
         result: Result;
     }>;

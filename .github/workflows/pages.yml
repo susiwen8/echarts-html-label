@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      stress_seconds:
+        description: Chrome animation and GC test duration in seconds
+        type: number
+        default: 600
 
 permissions:
   contents: read
@@ -32,11 +37,15 @@ jobs:
 
   browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         engine: [chrome, chromium, firefox, webkit]
+        echarts: ['6.1.0']
+        include:
+          - engine: chrome
+            echarts: '6.0.0'
     steps:
       - uses: actions/checkout@v6
         with:
@@ -45,13 +54,26 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --ignore-scripts
-      - run: npm run build
+      - if: matrix.echarts != '6.1.0'
+        run: npm install --ignore-scripts --no-save echarts@${{ matrix.echarts }}
+      - name: Verify host version
+        run: node -e "require('node:assert/strict').equal(require('echarts').version, '${{ matrix.echarts }}')"
+      - if: matrix.engine == 'chrome'
+        run: npm test
+      - if: matrix.engine != 'chrome'
+        run: npm run build
       - name: Install isolated browser tools
         run: |
           npm install --prefix "$RUNNER_TEMP/browser" --no-save playwright@1.62.0
           echo "NODE_PATH=$RUNNER_TEMP/browser/node_modules" >> "$GITHUB_ENV"
           "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps ${{ matrix.engine }}
       - run: node test/run-browser.cjs ${{ matrix.engine }}
+
+      - name: Animation and memory regression
+        if: matrix.engine == 'chrome'
+        env:
+          STRESS_SECONDS: ${{ inputs.stress_seconds || 60 }}
+        run: npm run test:stress -- "$STRESS_SECONDS"
 
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

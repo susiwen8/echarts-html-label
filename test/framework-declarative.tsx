@@ -32,7 +32,7 @@ const seriesExamples:HtmlEChartsOption = {
     {type:'sunburst',label:htmlLabel({htmlFormatter:p=>p.name})},
     {type:'chord',label:htmlLabel({htmlFormatter:p=>p.name})},
     {type:'lines',label:htmlLabel({position:'middle',htmlFormatter:p=>p.name})},
-    {type:'map',label:htmlLabel({htmlFormatter:p=>p.name})},
+    {type:'map',map:'test',label:htmlLabel({htmlFormatter:p=>p.name})},
     {type:'effectScatter',label:htmlLabel({htmlFormatter:p=>p.name})},
     {type:'pictorialBar',label:htmlLabel({htmlFormatter:p=>p.name})},
     {type:'treemap',upperLabel:{show:true,renderMode:'html',htmlFormatter:p=>p.name},
@@ -43,3 +43,14 @@ const seriesExamples:HtmlEChartsOption = {
   ]
 };
 chart.setOption(seriesExamples);
+
+const sharedRules:import('echarts-html-label').LabelRule[] = [
+  {target:'series',labelRole:'upperLabel',placeholder:'previous',render:p=>p.name},
+  {target:'xAxis',ticks:'auto',filter:p=>p.dataIndex!==0,render:p=>String(p.value)}
+];
+const unified:HtmlEChartsOption = {
+  htmlLabels:{rules:sharedRules,maxLabels:100,maxBytes:1048576,overflowStrategy:'priority'},
+  series:{type:'bar',label:htmlLabel({htmlFormatter:p=>p.name,
+    htmlVisible:p=>p.value!=null,htmlFilter:p=>p.dataIndex>0,htmlPriority:p=>Number(p.value)})}
+};
+chart.setOption(unified);

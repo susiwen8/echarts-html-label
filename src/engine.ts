@@ -4,7 +4,7 @@ import type { Chart, LabelRule, LabelParams, LabelRenderer, LabelIssue, Options,
 export interface Target {
   params: LabelParams;
   rule: LabelRule;
-  priority: number;
+  base?: Target;
   source?: Task | Tile;
 }
 
@@ -110,8 +110,8 @@ export function createEngine(chart:Pick<Chart,'getDom'|'getZr'>, options:Options
     return fingerprint([...prefix,'auto',renderIds.get(render),params]);
   }
 
-  async function render(collect: (fail:(p:LabelParams,error:unknown)=>void)=>Target[], signal:AbortSignal,
-    reserved = {rows:0,bytes:0,rendered:0}) {
+  async function render(collect: ()=>Target[], signal:AbortSignal,
+    reserved = {rows:0,bytes:0,rendered:0}, defer = mode==='declarative') {
     const issues: LabelIssue[] = [];
     function fail(p:LabelParams,error:unknown) {
       const {target,componentIndex,seriesIndex,dataIndex,state} = p;
@@ -127,10 +127,34 @@ export function createEngine(chart:Pick<Chart,'getDom'|'getZr'>, options:Options
     const support = context(doc);
     if (!support) return native('unsupported');
     checkEnvironment(doc);
-    const targets = collect(fail);
+    const candidates = collect();
     // Declarative collection runs in ECharts' synchronous update. Defer user
     // callbacks until that update has finished, even on a complete cache hit.
-    if (mode==='declarative') await Promise.resolve();
+    if (defer) await Promise.resolve();
+    // Evaluate selection once per label, before allocating any template or cache entry.
+    const ranks = new Map<Target,number>();
+    const targets:Target[] = [];
+    const rank = options.overflowStrategy==='priority';
+    let sort = rank;
+    for (const target of candidates) {
+      if (signal.aborted) break;
+      const base = target.base ?? target;
+      const {rule,params} = base;
+      if (!ranks.has(base)) {
+        ranks.set(base,NaN);
+        try {
+          if (rule.visible?.(params)===false || rule.filter?.(params)===false) continue;
+          const value = params.encoded.value?.[0] ?? params.encoded.y?.[0] ?? params.value;
+          const priority = rule.priority?.(params) ??
+            (rank && typeof value==='number' && Number.isFinite(value) ? value : 0);
+          if (!Number.isFinite(priority)) throw new TypeError('Invalid priority');
+          if (rule.priority) sort = true;
+          ranks.set(base,priority);
+        } catch (error) { fail(params,error); }
+      }
+      if (Number.isFinite(ranks.get(base))) targets.push(target);
+    }
+    if (sort) targets.sort((a,b)=>ranks.get(b.base ?? b)!-ranks.get(a.base ?? a)!);
     const queued = new Map<string,Task>();
     const pending: Task[] = [];
     const order = new Set<Task|Tile>();

@@ -28,6 +28,184 @@ __export(index_exports, {
 });
 module.exports = __toCommonJS(index_exports);
 
+// src/hosts.ts
+function isText(host) {
+  const el = host;
+  return host.type === "text" && !!el.style && typeof el.useStyle === "function" && typeof el.ensureState === "function";
+}
+function paramsFor(series, data, index) {
+  const p = series.getDataParams(index);
+  const encoded = /* @__PURE__ */ Object.create(null);
+  for (const [key, dims] of Object.entries(p.encode ?? {})) {
+    if (!Array.isArray(dims)) continue;
+    encoded[key] = dims.map((dim) => {
+      if (Array.isArray(p.value)) return p.value[dim];
+      const name = data.getDimension(dim);
+      if (p.value && typeof p.value === "object") return p.value[name];
+      return data.get(name, index);
+    });
+  }
+  return {
+    ...p,
+    target: "series",
+    seriesIndex: p.seriesIndex,
+    componentIndex: p.seriesIndex,
+    name: String(p.name ?? ""),
+    dataIndex: p.dataIndex,
+    data: p.data,
+    value: p.value,
+    state: "normal",
+    dimensionNames: p.dimensionNames ?? [],
+    encoded
+  };
+}
+function hosts(series, api, data) {
+  const type = series.subType;
+  if (type === "gauge") {
+    const view = api.getViewOfSeriesModel?.(series);
+    const candidates = view?.group?.children?.().map((group) => group.children?.()).filter((rows2) => rows2?.length === data.count() && rows2.every((row) => row.type === "group" && row.children?.().every(isText))) ?? [];
+    const rows = candidates.length === 1 ? candidates[0] : void 0;
+    return (i, emit) => {
+      const row = rows?.[i];
+      const children = row?.children?.();
+      if (!children) return;
+      const item = data.getItemModel(i);
+      const roles = ["title", "detail"].filter((role) => item.get([role, "show"]));
+      if (roles.length !== children.length) return;
+      roles.forEach((role, j) => {
+        const host = children[j];
+        if (!isText(host) || role === "detail" && series.isAnimationEnabled?.() && item.get(["detail", "valueAnimation"])) return;
+        emit(host, role, () => row?.children?.()[j] === host);
+      });
+    };
+  }
+  const axes = type === "radar" ? series.coordinateSystem?.getIndicatorAxes?.() : void 0;
+  return (i, emit) => {
+    if (type === "treemap" && data.tree?.root?.dataIndex === i) return;
+    const root = data.getItemGraphicEl?.(i);
+    if (!root) return;
+    const vertices = [];
+    function visit(host, dim) {
+      const text = host.getTextContent?.();
+      if (!text) return;
+      const current = () => data.getItemGraphicEl(i) === root && host.getTextContent?.() === text;
+      if (type === "radar") {
+        if (dim === void 0) return;
+        emit(text, "label", current, {
+          dimensionIndex: dim,
+          indicatorName: axes?.[dim]?.name,
+          dimensionValue: data.get(data.getDimension(dim), i)
+        });
+      } else if (type === "treemap") {
+        const upper = host === root;
+        const layout = data.getItemLayout?.(i);
+        const inset = (layout?.borderWidth ?? 0) * 2;
+        emit(text, upper ? "upperLabel" : "label", current, layout ? {
+          availableWidth: Math.max(0, layout.width - inset),
+          availableHeight: Math.max(0, upper ? layout.upperLabelHeight : layout.height - inset)
+        } : void 0);
+      } else emit(text, "label", current);
+    }
+    if (type === "radar") {
+      root.traverse?.((child) => {
+        if (child.getTextContent?.()) vertices.push(child);
+      });
+      if (vertices.length === axes?.length) vertices.forEach(visit);
+    } else if (type === "map" || type === "effectScatter" || type === "pictorialBar" || type === "treemap") {
+      visit(root);
+      root.traverse?.((child) => {
+        if (child !== root) visit(child);
+      });
+    } else visit(root.getTextContent?.() ? root : root.getSymbolPath?.() ?? root);
+  };
+}
+function componentHosts(model, api, target, index, emit) {
+  if (target === "series") return;
+  if (target === "markPoint" || target === "markLine") {
+    const component2 = model.getComponent?.(target);
+    const marker = component2?.constructor;
+    if (!marker?.getMarkerModelFromSeries) return;
+    model.eachSeries((series) => {
+      if (series.seriesIndex !== index) return;
+      const source = marker.getMarkerModelFromSeries?.(series, target);
+      const data = source?.getData?.();
+      if (!source || !data) return;
+      for (let i = 0; i < data.count(); i++) {
+        const root = data.getItemGraphicEl?.(i);
+        const host = root?.getTextContent?.() ? root : root?.getSymbolPath?.();
+        const text = host?.getTextContent?.();
+        if (!text || data.getItemModel(i).get(["label", "show"]) === false) continue;
+        const p = source.getDataParams(i);
+        emit(
+          text,
+          {
+            ...p,
+            target,
+            seriesIndex: index,
+            componentIndex: index,
+            state: "normal",
+            dataIndex: p.dataIndex,
+            name: String(p.name ?? ""),
+            data: p.data,
+            value: p.value,
+            dimensionNames: [],
+            encoded: {}
+          },
+          () => data.getItemGraphicEl(i) === root && host?.getTextContent?.() === text
+        );
+      }
+    });
+    return;
+  }
+  const component = model.getComponent?.(target === "subtext" ? "title" : target, index);
+  if (!component || component.option.show === false) return;
+  const group = api.getViewOfComponentModel?.(component)?.group;
+  if (!group?.traverse) return;
+  const texts = [];
+  group.traverse((el) => {
+    if (isText(el)) texts.push(el);
+  });
+  const add = (text, dataIndex, value, data = value) => {
+    emit(text, {
+      target,
+      componentIndex: index,
+      seriesIndex: -1,
+      dataIndex,
+      value,
+      data,
+      name: String(value),
+      state: "normal",
+      dimensionNames: [],
+      encoded: {}
+    }, () => api.getViewOfComponentModel?.(component)?.group === group);
+  };
+  if (target === "title" || target === "subtext") {
+    const value = component.option[target === "title" ? "text" : "subtext"];
+    const text = texts[target === "title" ? 0 : 1];
+    if (value && text && text.style.text === value) add(text, 0, value);
+  } else if (target === "legend") {
+    const names = component.getData?.().map((item) => item.get("name")).filter(Boolean);
+    if (names?.length === texts.length) texts.forEach((text, i) => add(text, i, names[i]));
+  } else {
+    const axis2 = component.axis;
+    if (!axis2 || !["category", "value"].includes(axis2.type)) return;
+    const ticks = axis2.getViewLabels?.();
+    if (!ticks) return;
+    let cursor = 0;
+    ticks.forEach((tick, i) => {
+      const n = tick.tick?.value ?? tick.tickValue;
+      if (n === void 0) return;
+      const text = texts[cursor];
+      if (!text || String(text.style.text) !== String(tick.formattedLabel)) return;
+      cursor++;
+      if (axis2.type === "category") {
+        const data = component.option.data?.[n] ?? tick.rawLabel;
+        add(text, n, data?.value ?? data, data);
+      } else add(text, i, n);
+    });
+  }
+}
+
 // src/bitmap.ts
 var Limit = class extends Error {
 };
@@ -366,7 +544,7 @@ function createEngine(chart, options, mode) {
     if (!renderIds.has(render2)) renderIds.set(render2, ++nextId);
     return fingerprint([...prefix, "auto", renderIds.get(render2), params]);
   }
-  async function render(collect3, signal, reserved = { rows: 0, bytes: 0, rendered: 0 }) {
+  async function render(collect3, signal, reserved = { rows: 0, bytes: 0, rendered: 0 }, defer = mode === "declarative") {
     const issues = [];
     function fail(p, error) {
       const { target, componentIndex, seriesIndex, dataIndex, state } = p;
@@ -388,8 +566,32 @@ function createEngine(chart, options, mode) {
     const support = context(doc);
     if (!support) return native2("unsupported");
     checkEnvironment(doc);
-    const targets = collect3(fail);
-    if (mode === "declarative") await Promise.resolve();
+    const candidates = collect3();
+    if (defer) await Promise.resolve();
+    const ranks = /* @__PURE__ */ new Map();
+    const targets = [];
+    const rank = options.overflowStrategy === "priority";
+    let sort = rank;
+    for (const target of candidates) {
+      if (signal.aborted) break;
+      const base = target.base ?? target;
+      const { rule, params } = base;
+      if (!ranks.has(base)) {
+        ranks.set(base, NaN);
+        try {
+          if (rule.visible?.(params) === false || rule.filter?.(params) === false) continue;
+          const value = params.encoded.value?.[0] ?? params.encoded.y?.[0] ?? params.value;
+          const priority = rule.priority?.(params) ?? (rank && typeof value === "number" && Number.isFinite(value) ? value : 0);
+          if (!Number.isFinite(priority)) throw new TypeError("Invalid priority");
+          if (rule.priority) sort = true;
+          ranks.set(base, priority);
+        } catch (error) {
+          fail(params, error);
+        }
+      }
+      if (Number.isFinite(ranks.get(base))) targets.push(target);
+    }
+    if (sort) targets.sort((a, b) => ranks.get(b.base ?? b) - ranks.get(a.base ?? a));
     const queued = /* @__PURE__ */ new Map();
     const pending = [];
     const order = /* @__PURE__ */ new Set();
@@ -479,6 +681,375 @@ function createEngine(chart, options, mode) {
   };
 }
 
+// src/declarative.ts
+var labelTypes = [
+  "bar",
+  "line",
+  "scatter",
+  "pie",
+  "graph",
+  "tree",
+  "sankey",
+  "heatmap",
+  "funnel",
+  "sunburst",
+  "chord",
+  "lines",
+  "treemap",
+  "map",
+  "effectScatter",
+  "pictorialBar",
+  "radar"
+];
+function htmlLabel(config) {
+  return { show: true, ...config, renderMode: "html" };
+}
+var states = ["emphasis", "select", "blur"];
+var supported = new Set(labelTypes);
+function enabled(label) {
+  return label?.renderMode === "html" && typeof label.htmlFormatter === "function";
+}
+function optedIn(series) {
+  const o = series.option;
+  if (series.subType === "gauge") return enabled(o.title) || enabled(o.detail);
+  return supported.has(series.subType) && (enabled(o.label) || series.subType === "treemap" && enabled(o.upperLabel));
+}
+function slot(rule) {
+  return {
+    renderMode: "html",
+    htmlFormatter: rule.render,
+    htmlWidth: rule.width,
+    htmlHeight: rule.height,
+    htmlCache: rule.cache,
+    htmlKey: rule.key,
+    htmlVersion: rule.version,
+    htmlPlaceholder: rule.placeholder,
+    htmlVisible: rule.visible,
+    htmlFilter: rule.filter,
+    htmlPriority: rule.priority
+  };
+}
+function addItem(items, targets, text, current, params, label, override) {
+  const item = { text, current, targets: {}, nativeStates: /* @__PURE__ */ new Set(), placeholder: label.htmlPlaceholder };
+  const add = (state, config, render) => {
+    const rule = {
+      render,
+      states: state === "normal" ? void 0 : { [state]: render },
+      width: config.htmlWidth,
+      height: config.htmlHeight,
+      filter: config.htmlFilter,
+      visible: config.htmlVisible,
+      priority: config.htmlPriority,
+      cache: config.htmlCache,
+      key: config.htmlKey,
+      version: config.htmlVersion
+    };
+    const target = { params: state === "normal" ? params : { ...params, state }, rule, base: item.targets.normal };
+    item.targets[state] = target;
+    targets.push(target);
+  };
+  add("normal", label, label.htmlFormatter);
+  for (const state of states) {
+    const next = override(state);
+    if (!next) continue;
+    if (next.renderMode === "native" || next.show === false) item.nativeStates.add(state);
+    else if (typeof next.htmlFormatter === "function") add(state, { ...label, ...next }, next.htmlFormatter);
+    else if (next.formatter != null) item.nativeStates.add(state);
+  }
+  items.push(item);
+}
+function collect(series, api, items, targets, rules) {
+  const option = series.option;
+  const data = series.getData();
+  const find = hosts(series, api, data);
+  const seen = /* @__PURE__ */ new Set();
+  const matches = rules.filter((r) => (r.target ?? "series") === "series" && (r.seriesIndex ?? 0) === (series.seriesIndex ?? 0));
+  for (let i = 0; i < data.count(); i++) {
+    let row;
+    find(i, (text, role, current, extra) => {
+      const rule = matches.find((r) => (r.labelRole ?? (series.subType === "gauge" ? "detail" : "label")) === role);
+      const label = rule ? slot(rule) : option[role];
+      if (!enabled(label) || seen.has(text) || !data.getItemModel(i).get([role, "show"])) return;
+      seen.add(text);
+      row ?? (row = paramsFor(series, data, i));
+      addItem(items, targets, text, current, { ...row, labelRole: role, ...extra }, label, (state) => {
+        const render = rule?.states?.[state];
+        return render ? { htmlFormatter: render } : option[state]?.[role];
+      });
+    });
+  }
+}
+function decorated(style, tile) {
+  if (!tile) return { ...style, text: "", opacity: 0 };
+  const { width, height } = tile;
+  return {
+    ...style,
+    text: "{ehlSnapshot| }",
+    padding: 0,
+    borderWidth: 0,
+    backgroundColor: "transparent",
+    width,
+    height,
+    lineHeight: height,
+    rich: { ehlSnapshot: tokenStyle(tile) }
+  };
+}
+function edit(text, update2) {
+  const active = text.currentStates?.slice() ?? [];
+  if (active.length) text.clearStates(true);
+  try {
+    update2();
+  } finally {
+    if (active.length) text.useStates(active, true);
+  }
+}
+function patch(item, tiles, hidden = false) {
+  const { text } = item;
+  let original;
+  const old = {};
+  edit(text, () => {
+    original = text.style;
+    if (tiles.normal || hidden) text.useStyle(decorated(original, tiles.normal));
+    for (const state of states) {
+      const st = text.ensureState(state);
+      old[state] = st.style;
+      if (item.nativeStates.has(state) || item.targets[state] && !tiles[state] && !hidden) {
+        if (tiles.normal) st.style = {
+          width: void 0,
+          height: void 0,
+          lineHeight: void 0,
+          rich: void 0,
+          ...original,
+          ...st.style
+        };
+        continue;
+      }
+      const tile = tiles[state] ?? tiles.normal;
+      if (tile || hidden) st.style = decorated(st.style ?? {}, tile);
+    }
+  });
+  return () => edit(text, () => {
+    text.useStyle(original);
+    for (const state of states) text.ensureState(state).style = old[state];
+  });
+}
+var controllers = /* @__PURE__ */ new WeakMap();
+var sessions = /* @__PURE__ */ new WeakMap();
+function stop(session) {
+  session.controller?.abort();
+  session.controller = void 0;
+  for (const undo of session.undo.splice(0)) undo();
+}
+var native = (reason2, error) => ({ mode: "native", rendered: 0, reused: 0, reason: reason2, ...error ? { error } : {} });
+var cancelled = () => ({ mode: "cancelled", rendered: 0, reused: 0 });
+function update(model, api) {
+  const zr = api.getZr();
+  let session = sessions.get(zr);
+  if (session) stop(session);
+  const binding = controllers.get(zr);
+  const config = model.option?.htmlLabels;
+  const { rules: declared = [], ...options } = config ?? {};
+  const rules = binding?.rules ?? (Array.isArray(declared) ? declared.filter((r) => r && typeof r.render === "function") : []);
+  const components = rules.filter((r) => r?.target && r.target !== "series");
+  const series = [];
+  model.eachSeries((s) => {
+    if (s.pipelineContext?.large || s.pipelineContext?.progressiveRender) return;
+    if (optedIn(s) || (supported.has(s.subType) || s.subType === "gauge") && rules.some((rule) => (rule.target ?? "series") === "series" && (rule.seriesIndex ?? 0) === (s.seriesIndex ?? 0))) series.push(s);
+  });
+  if (!series.length && !components.length || api.isSSR?.()) {
+    sessions.delete(zr);
+    return;
+  }
+  const signature = binding ? "controller" : JSON.stringify([
+    options.pixelRatio,
+    options.maxLabels,
+    options.maxUniqueLabels,
+    options.maxCacheEntries,
+    options.maxBytes,
+    options.timeoutMs,
+    options.waitForAssets,
+    options.overflowStrategy
+  ]);
+  if (!session || session.signature !== signature || binding && binding.engine !== session.engine) {
+    try {
+      session = { signature, engine: binding?.engine ?? createEngine(api, options, "declarative"), previous: /* @__PURE__ */ new WeakMap(), undo: [] };
+    } catch (error) {
+      session = {
+        signature: "invalid",
+        engine: createEngine(api, {}, "declarative"),
+        previous: /* @__PURE__ */ new WeakMap(),
+        undo: [],
+        ready: Promise.resolve(native("error", error))
+      };
+      sessions.set(zr, session);
+      return;
+    }
+    sessions.set(zr, session);
+  }
+  const owner = session;
+  const job = owner.controller = new AbortController();
+  const items = [];
+  const stale = () => job.signal.aborted || api.isDisposed() || owner.controller !== job;
+  const watchdog = setInterval(() => {
+    if (api.isDisposed()) job.abort();
+  }, 50);
+  const placeholders = [];
+  function restore() {
+    for (const undo of placeholders.splice(0)) undo();
+  }
+  job.signal.addEventListener("abort", restore, { once: true });
+  owner.ready = (async () => {
+    if (zr.painter.getType() !== "canvas") return native("unsupported");
+    const batch = await owner.engine.render(() => {
+      const keys = /* @__PURE__ */ new Set();
+      for (const rule of rules) {
+        const target = rule.target ?? "series";
+        const index = target === "series" || target === "markLine" || target === "markPoint" ? rule.seriesIndex ?? 0 : rule.componentIndex ?? 0;
+        const key = [target, index, target === "series" ? rule.labelRole ?? "label" : ""].join("/");
+        if (keys.has(key)) throw new TypeError("Duplicate rule for " + key);
+        keys.add(key);
+      }
+      const targets = [];
+      for (const s of series) collect(s, api, items, targets, rules);
+      for (const rule of components) {
+        const target = rule.target;
+        const index = (target === "markPoint" || target === "markLine" ? rule.seriesIndex : rule.componentIndex) ?? 0;
+        const label = slot(rule);
+        if (!enabled(label)) continue;
+        componentHosts(model, api, target, index, (text, params, current) => {
+          addItem(items, targets, text, current, params, label, (state) => ({ htmlFormatter: rule.states?.[state] }));
+        });
+      }
+      for (const item of items) {
+        if (item.placeholder === "hidden") placeholders.push(patch(item, {}, true));
+        if (item.placeholder === "previous") {
+          const last = owner.previous.get(item.text);
+          const { rule, params } = item.targets.normal;
+          if (last && last.render === rule.render && last.seriesId === params.seriesId) {
+            placeholders.push(patch(item, { normal: last.tile }));
+          }
+        }
+      }
+      return targets;
+    }, job.signal, void 0, true);
+    if (stale()) return cancelled();
+    const hadPlaceholder = placeholders.length > 0;
+    restore();
+    if (batch.result.mode !== "html") {
+      owner.previous = /* @__PURE__ */ new WeakMap();
+      if (hadPlaceholder) zr.refreshImmediately();
+      return batch.result;
+    }
+    for (const item of items) {
+      if (!item.current()) continue;
+      const tiles = {};
+      for (const state of Object.keys(item.targets)) {
+        const tile = tileFor(item.targets[state]);
+        if (tile) tiles[state] = tile;
+      }
+      owner.previous.delete(item.text);
+      if (!Object.keys(tiles).length) continue;
+      owner.undo.push(patch(item, tiles));
+      if (tiles.normal) {
+        const { rule, params } = item.targets.normal;
+        owner.previous.set(item.text, { tile: tiles.normal, render: rule.render, seriesId: params.seriesId });
+      }
+    }
+    api.updateLabelLayout?.();
+    if (!stale()) zr.refreshImmediately();
+    return stale() ? cancelled() : batch.result;
+  })().catch((error) => {
+    if (stale()) return cancelled();
+    for (const undo of owner.undo.splice(0)) undo();
+    return native("error", error);
+  }).finally(() => {
+    clearInterval(watchdog);
+    job.signal.removeEventListener("abort", restore);
+    restore();
+  });
+}
+function layoutController(chart, engine) {
+  const host = chart;
+  let bound;
+  const available = () => typeof host.getModel === "function" && !!chart.getZr?.();
+  function cancel() {
+    const session = bound && sessions.get(bound);
+    if (session?.engine === engine) {
+      session.controller?.abort();
+      session.previous = /* @__PURE__ */ new WeakMap();
+    }
+  }
+  function release() {
+    if (!bound) return;
+    if (controllers.get(bound)?.engine !== engine) {
+      bound = void 0;
+      return;
+    }
+    const session = sessions.get(bound);
+    if (session) stop(session);
+    sessions.delete(bound);
+    controllers.delete(bound);
+    bound = void 0;
+  }
+  async function ready() {
+    while (bound) {
+      const pending = sessions.get(bound)?.ready;
+      if (!pending) return;
+      const result = await pending;
+      if (bound && sessions.get(bound)?.ready === pending) return result;
+    }
+  }
+  async function submit(option, rules, opts) {
+    const zr = bound = host.getZr();
+    const previous = sessions.get(zr);
+    if (previous) stop(previous);
+    const last = previous?.ready;
+    controllers.set(zr, { rules, engine });
+    try {
+      chart.setOption(option, opts?.lazyUpdate ? { ...opts, lazyUpdate: false } : opts);
+      if (sessions.get(zr)?.ready === last) update(host.getModel(), host);
+      return await ready() ?? native("disabled");
+    } catch (error) {
+      release();
+      throw error;
+    }
+  }
+  return { available, submit, ready, cancel, release };
+}
+function install(registers) {
+  registers.registerUpdateLifecycle("series:beforeupdate", (_model, api) => {
+    const session = sessions.get(api.getZr());
+    if (session) stop(session);
+  });
+  registers.registerPostUpdate((model, api) => update(model, api));
+}
+async function whenHtmlLabelsReady(chart) {
+  if (chart.isDisposed?.()) return cancelled();
+  const zr = chart.getZr?.();
+  if (!zr) return native("unsupported");
+  const win = chart.getDom?.()?.ownerDocument?.defaultView;
+  if (win?.requestAnimationFrame) {
+    await new Promise((resolve) => {
+      const id = win.requestAnimationFrame(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+      const timer = setTimeout(() => {
+        win.cancelAnimationFrame(id);
+        resolve();
+      }, 100);
+    });
+  }
+  for (; ; ) {
+    if (chart.isDisposed?.()) return cancelled();
+    const pending = sessions.get(zr)?.ready;
+    if (!pending) return native("disabled");
+    const result = await pending;
+    if (chart.isDisposed?.()) return cancelled();
+    if (sessions.get(zr)?.ready === pending) return result;
+  }
+}
+
 // src/ticks.ts
 function read(chart, rules) {
   const ticks = [];
@@ -566,332 +1137,6 @@ function watchTicks(chart, rules, draw) {
       if (!chart.isDisposed?.()) zr?.off?.("rendered", rendered);
     }
   };
-}
-
-// src/declarative.ts
-var labelTypes = [
-  "bar",
-  "line",
-  "scatter",
-  "pie",
-  "graph",
-  "tree",
-  "sankey",
-  "heatmap",
-  "funnel",
-  "sunburst",
-  "chord",
-  "lines",
-  "treemap",
-  "map",
-  "effectScatter",
-  "pictorialBar",
-  "radar"
-];
-function htmlLabel(config) {
-  return { show: true, ...config, renderMode: "html" };
-}
-var states = ["emphasis", "select", "blur"];
-var supported = new Set(labelTypes);
-function enabled(label) {
-  return label?.renderMode === "html" && typeof label.htmlFormatter === "function";
-}
-function optedIn(series) {
-  const o = series.option;
-  if (series.subType === "gauge") return enabled(o.title) || enabled(o.detail);
-  return supported.has(series.subType) && (enabled(o.label) || series.subType === "treemap" && enabled(o.upperLabel));
-}
-function paramsFor(series, data, index) {
-  const p = series.getDataParams(index);
-  const encoded = /* @__PURE__ */ Object.create(null);
-  for (const [key, dims] of Object.entries(p.encode ?? {})) {
-    if (!Array.isArray(dims)) continue;
-    encoded[key] = dims.map((dim) => {
-      if (Array.isArray(p.value)) return p.value[dim];
-      const name = data.getDimension(dim);
-      if (p.value && typeof p.value === "object") return p.value[name];
-      return data.get(name, index);
-    });
-  }
-  return {
-    ...p,
-    target: "series",
-    seriesIndex: p.seriesIndex,
-    componentIndex: p.seriesIndex,
-    name: String(p.name ?? ""),
-    dataIndex: p.dataIndex,
-    data: p.data,
-    value: p.value,
-    state: "normal",
-    dimensionNames: p.dimensionNames ?? [],
-    encoded
-  };
-}
-function hosts(series, api, data) {
-  const type = series.subType;
-  if (type === "gauge") {
-    const view = api.getViewOfSeriesModel?.(series);
-    return (i, emit) => {
-      const title = view?._titleEls?.[i];
-      const detail = view?._detailEls?.[i];
-      if (title) emit(title, "title", () => view?._titleEls?.[i] === title);
-      if (detail && !(series.isAnimationEnabled?.() && data.getItemModel(i).get(["detail", "valueAnimation"]))) {
-        emit(detail, "detail", () => view?._detailEls?.[i] === detail);
-      }
-    };
-  }
-  const axes = type === "radar" ? series.coordinateSystem?.getIndicatorAxes?.() : void 0;
-  return (i, emit) => {
-    if (type === "treemap" && data.tree?.root?.dataIndex === i) return;
-    const root = data.getItemGraphicEl(i);
-    if (!root) return;
-    function visit(host) {
-      const text = host.getTextContent?.();
-      if (!text) return;
-      const current = () => data.getItemGraphicEl(i) === root && host.getTextContent?.() === text;
-      if (type === "radar") {
-        const dim = host.__dimIdx;
-        if (dim === void 0 || !Number.isInteger(dim)) return;
-        emit(text, "label", current, {
-          dimensionIndex: dim,
-          indicatorName: axes?.[dim]?.name,
-          dimensionValue: data.get(data.getDimension(dim), i)
-        });
-      } else if (type === "treemap") {
-        const upper = host === root;
-        const layout = data.getItemLayout?.(i);
-        const inset = (layout?.borderWidth ?? 0) * 2;
-        emit(text, upper ? "upperLabel" : "label", current, layout ? {
-          availableWidth: Math.max(0, layout.width - inset),
-          availableHeight: Math.max(0, upper ? layout.upperLabelHeight : layout.height - inset)
-        } : void 0);
-      } else emit(text, "label", current);
-    }
-    if (type === "radar" || type === "map" || type === "effectScatter" || type === "pictorialBar" || type === "treemap") {
-      visit(root);
-      root.traverse?.((child) => {
-        if (child !== root) visit(child);
-      });
-    } else visit(root.getTextContent?.() ? root : root.getSymbolPath?.() ?? root);
-  };
-}
-function collect(series, api, items, targets) {
-  const option = series.option;
-  const data = series.getData();
-  const find = hosts(series, api, data);
-  const seen = /* @__PURE__ */ new Set();
-  for (let i = 0; i < data.count(); i++) {
-    let row;
-    find(i, (text, role, current, extra) => {
-      const label = option[role];
-      if (!enabled(label) || seen.has(text) || !data.getItemModel(i).get([role, "show"])) return;
-      seen.add(text);
-      row ?? (row = paramsFor(series, data, i));
-      const params = { ...row, labelRole: role, ...extra };
-      const item = { text, current, targets: {}, nativeStates: /* @__PURE__ */ new Set(), placeholder: label.htmlPlaceholder };
-      const add = (state, config, render) => {
-        const rule = {
-          render,
-          states: state === "normal" ? void 0 : { [state]: render },
-          width: config.htmlWidth,
-          height: config.htmlHeight,
-          cache: config.htmlCache,
-          key: config.htmlKey,
-          version: config.htmlVersion
-        };
-        const target = { params: state === "normal" ? params : { ...params, state }, rule, priority: 0 };
-        item.targets[state] = target;
-        targets.push(target);
-      };
-      add("normal", label, label.htmlFormatter);
-      for (const state of states) {
-        const override = option[state]?.[role];
-        if (!override) continue;
-        if (override.renderMode === "native" || override.show === false) item.nativeStates.add(state);
-        else if (typeof override.htmlFormatter === "function") {
-          add(state, { ...label, ...override }, override.htmlFormatter);
-        } else if (override.formatter != null) item.nativeStates.add(state);
-      }
-      items.push(item);
-    });
-  }
-}
-function decorated(style, tile) {
-  if (!tile) return { ...style, text: "", opacity: 0 };
-  const { width, height } = tile;
-  return {
-    ...style,
-    text: "{ehlSnapshot| }",
-    padding: 0,
-    borderWidth: 0,
-    backgroundColor: "transparent",
-    width,
-    height,
-    lineHeight: height,
-    rich: { ehlSnapshot: tokenStyle(tile) }
-  };
-}
-function edit(text, update2) {
-  const active = text.currentStates?.slice() ?? [];
-  if (active.length) text.clearStates(true);
-  try {
-    update2();
-  } finally {
-    if (active.length) text.useStates(active, true);
-  }
-}
-function patch(item, tiles, hidden = false) {
-  const { text } = item;
-  let original;
-  const old = {};
-  edit(text, () => {
-    original = text.style;
-    if (tiles.normal || hidden) text.useStyle(decorated(original, tiles.normal));
-    for (const state of states) {
-      const st = text.ensureState(state);
-      old[state] = st.style;
-      if (item.nativeStates.has(state) || item.targets[state] && !tiles[state] && !hidden) {
-        if (tiles.normal) st.style = {
-          width: void 0,
-          height: void 0,
-          lineHeight: void 0,
-          rich: void 0,
-          ...original,
-          ...st.style
-        };
-        continue;
-      }
-      const tile = tiles[state] ?? tiles.normal;
-      if (tile || hidden) st.style = decorated(st.style ?? {}, tile);
-    }
-  });
-  return () => edit(text, () => {
-    text.useStyle(original);
-    for (const state of states) text.ensureState(state).style = old[state];
-  });
-}
-var sessions = /* @__PURE__ */ new WeakMap();
-function stop(session) {
-  session.controller?.abort();
-  session.controller = void 0;
-  for (const undo of session.undo.splice(0)) undo();
-}
-var native = (reason2, error) => ({ mode: "native", rendered: 0, reused: 0, reason: reason2, ...error ? { error } : {} });
-var cancelled = () => ({ mode: "cancelled", rendered: 0, reused: 0 });
-function update(model, api) {
-  const zr = api.getZr();
-  let session = sessions.get(zr);
-  if (session) stop(session);
-  const series = [];
-  model.eachSeries((s) => {
-    if (s.pipelineContext?.large || s.pipelineContext?.progressiveRender) return;
-    if (optedIn(s)) series.push(s);
-  });
-  if (!series.length || api.isSSR?.()) {
-    sessions.delete(zr);
-    return;
-  }
-  if (!session) {
-    session = { engine: createEngine(api, {}, "declarative"), previous: /* @__PURE__ */ new WeakMap(), undo: [] };
-    sessions.set(zr, session);
-  }
-  const owner = session;
-  const job = owner.controller = new AbortController();
-  const items = [];
-  const stale = () => job.signal.aborted || api.isDisposed() || owner.controller !== job;
-  const watchdog = setInterval(() => {
-    if (api.isDisposed()) job.abort();
-  }, 50);
-  const placeholders = [];
-  function restore() {
-    for (const undo of placeholders.splice(0)) undo();
-  }
-  job.signal.addEventListener("abort", restore, { once: true });
-  owner.ready = (async () => {
-    if (zr.painter.getType() !== "canvas") return native("unsupported");
-    const batch = await owner.engine.render(() => {
-      const targets = [];
-      for (const s of series) collect(s, api, items, targets);
-      for (const item of items) {
-        if (item.placeholder === "hidden") placeholders.push(patch(item, {}, true));
-        if (item.placeholder === "previous") {
-          const last = owner.previous.get(item.text);
-          const { rule, params } = item.targets.normal;
-          if (last && last.render === rule.render && last.seriesId === params.seriesId) {
-            placeholders.push(patch(item, { normal: last.tile }));
-          }
-        }
-      }
-      return targets;
-    }, job.signal);
-    if (stale()) return cancelled();
-    const hadPlaceholder = placeholders.length > 0;
-    restore();
-    if (batch.result.mode !== "html") {
-      owner.previous = /* @__PURE__ */ new WeakMap();
-      if (hadPlaceholder) zr.refreshImmediately();
-      return batch.result;
-    }
-    for (const item of items) {
-      if (!item.current()) continue;
-      const tiles = {};
-      for (const state of Object.keys(item.targets)) {
-        const tile = tileFor(item.targets[state]);
-        if (tile) tiles[state] = tile;
-      }
-      owner.previous.delete(item.text);
-      if (!Object.keys(tiles).length) continue;
-      owner.undo.push(patch(item, tiles));
-      if (tiles.normal) {
-        const { rule, params } = item.targets.normal;
-        owner.previous.set(item.text, { tile: tiles.normal, render: rule.render, seriesId: params.seriesId });
-      }
-    }
-    api.updateLabelLayout?.();
-    if (!stale()) zr.refreshImmediately();
-    return stale() ? cancelled() : batch.result;
-  })().catch((error) => {
-    if (stale()) return cancelled();
-    for (const undo of owner.undo.splice(0)) undo();
-    return native("error", error);
-  }).finally(() => {
-    clearInterval(watchdog);
-    job.signal.removeEventListener("abort", restore);
-    restore();
-  });
-}
-function install(registers) {
-  registers.registerUpdateLifecycle("series:beforeupdate", (_model, api) => {
-    const session = sessions.get(api.getZr());
-    if (session) stop(session);
-  });
-  registers.registerPostUpdate(update);
-}
-async function whenHtmlLabelsReady(chart) {
-  if (chart.isDisposed?.()) return cancelled();
-  const zr = chart.getZr?.();
-  if (!zr) return native("unsupported");
-  const win = chart.getDom?.()?.ownerDocument?.defaultView;
-  if (win?.requestAnimationFrame) {
-    await new Promise((resolve) => {
-      const id = win.requestAnimationFrame(() => {
-        clearTimeout(timer);
-        resolve();
-      });
-      const timer = setTimeout(() => {
-        win.cancelAnimationFrame(id);
-        resolve();
-      }, 100);
-    });
-  }
-  for (; ; ) {
-    if (chart.isDisposed?.()) return cancelled();
-    const pending = sessions.get(zr)?.ready;
-    if (!pending) return native("disabled");
-    const result = await pending;
-    if (chart.isDisposed?.()) return cancelled();
-    if (sessions.get(zr)?.ready === pending) return result;
-  }
 }
 
 // src/index.ts
@@ -1051,7 +1296,7 @@ function componentParams(option, target, index, ticks) {
   });
   return params;
 }
-function collect2(option, rules, fail, rank, ticks) {
+function collect2(option, rules, ticks) {
   const series = sources(option).slice();
   const used = /* @__PURE__ */ new Set();
   const targets = [];
@@ -1068,14 +1313,7 @@ function collect2(option, rules, fail, rank, ticks) {
       const axis2 = ticks?.find((t) => t.key === key);
       if (ticks && !axis2) continue;
       for (const params of componentParams(option, target, si, axis2)) {
-        try {
-          if (rule.visible?.(params) === false || rule.filter?.(params) === false) continue;
-          const priority = rule.priority?.(params) ?? 0;
-          if (!Number.isFinite(priority)) throw new TypeError("Invalid priority");
-          targets.push({ params, rule, priority });
-        } catch (error) {
-          fail(params, error);
-        }
+        targets.push({ params, rule });
       }
       continue;
     }
@@ -1089,23 +1327,15 @@ function collect2(option, rules, fail, rank, ticks) {
       if (item == null || item === "-") continue;
       const params = parameters(s, names, rows[di], si, di);
       const show = item.label?.show ?? s.label?.show;
-      try {
-        if (!inViewport(option, s, params) || rule.visible?.(params) === false || rule.filter?.(params) === false)
-          continue;
-        const value = params.encoded.value?.[0] ?? params.encoded.y?.[0] ?? params.value;
-        const priority = rule.priority?.(params) ?? (rank && typeof value === "number" && Number.isFinite(value) ? value : 0);
-        if (!Number.isFinite(priority)) throw new TypeError("Invalid priority");
-        if (show !== false) targets.push({ params, rule, priority });
-        for (const state of ["emphasis", "select", "blur"]) {
-          if (rule.states?.[state] && (item[state]?.label?.show ?? s[state]?.label?.show ?? show) !== false)
-            targets.push({ params: { ...params, state }, rule, priority });
-        }
-      } catch (error) {
-        fail(params, error);
+      if (!inViewport(option, s, params)) continue;
+      const base = { params, rule };
+      if (show !== false) targets.push(base);
+      for (const state of ["emphasis", "select", "blur"]) {
+        if (rule.states?.[state] && (item[state]?.label?.show ?? s[state]?.label?.show ?? show) !== false)
+          targets.push({ params: { ...params, state }, rule, base });
       }
     }
   }
-  if (rank || rules.some((r) => r.priority)) targets.sort((a, b) => b.priority - a.priority);
   return { series, targets, materialized };
 }
 function applyComponents(option, targets, previous, ticks) {
@@ -1304,12 +1534,14 @@ function createWriter(base, model, dataset, index) {
 }
 function createHtmlLabels(chart, options = {}) {
   const engine = createEngine(chart, options, "controller");
+  const layout = layoutController(chart, engine);
   let active;
   let latest;
   let disposed = false;
   function clearCache() {
     active?.abort();
     watcher?.cancel();
+    layout.cancel();
     staged = void 0;
     engine.invalidate();
   }
@@ -1326,12 +1558,20 @@ function createHtmlLabels(chart, options = {}) {
       result: { mode: "native", rendered: 0, reused: 0, reason: "disabled" }
     };
     let rows;
-    const batch = await engine.render((fail) => {
-      rows = collect2(option, rules, fail, options.overflowStrategy === "priority", ticks);
+    const batch = await engine.render(() => {
+      rows = collect2(option, rules, ticks);
       return rows.targets;
     }, signal, reserved);
     const applied = rows && batch.result.mode === "html" ? applyTiles(option, rows.series, batch.targets, rows.materialized) : original;
     return { ...batch, ...applied };
+  }
+  function nextOption(option, targets, opts) {
+    let { next, patches } = applyComponents(option, targets, opts?.notMerge ? [] : previousComponents);
+    if (!opts?.notMerge && previousDatasets.size && next.series) {
+      const series = sources(next).map((s, i) => previousDatasets.has(i) ? { data: null, dimensions: null, encode: null, ...s } : s);
+      next = { ...next, series: Array.isArray(next.series) ? series : series[0] };
+    }
+    return { next, patches };
   }
   function submit(option, rules, opts) {
     const task = runSubmit(option, rules, opts);
@@ -1351,6 +1591,26 @@ function createHtmlLabels(chart, options = {}) {
     active = job;
     try {
       const list = Array.isArray(rules) ? rules : [rules];
+      const series = sources(option);
+      const useLayout = list.length && (options.afterLayout || list.some((rule) => {
+        if (rule.placeholder || rule.labelRole) return true;
+        if (rule.target && rule.target !== "series") return false;
+        const s = series[rule.seriesIndex ?? 0];
+        if (!s) return false;
+        if (!["bar", "line", "scatter", "pie"].includes(s.type)) return true;
+        const ds = s.data == null && array(option.dataset)[datasetIndex(option, s)];
+        return ds && (ds.transform || ds.fromDatasetIndex != null || ds.fromDatasetId != null);
+      }));
+      if (useLayout && layout.available()) {
+        const { next: next2 } = nextOption(option, [], opts);
+        const result = await layout.submit(next2, list, opts);
+        if (job.signal.aborted || disposed || chart.isDisposed?.()) return { mode: "cancelled", rendered: 0, reused: 0 };
+        last = { option, rules: list };
+        previousComponents = [];
+        previousDatasets.clear();
+        return result;
+      }
+      layout.release();
       let prepared;
       try {
         prepared = await prepare(option, list, job.signal);
@@ -1359,11 +1619,7 @@ function createHtmlLabels(chart, options = {}) {
       }
       if (job.signal.aborted || disposed || chart.isDisposed?.())
         return { mode: "cancelled", rendered: 0, reused: 0 };
-      let { next, patches } = applyComponents(prepared.option, prepared.targets, opts?.notMerge ? [] : previousComponents);
-      if (!opts?.notMerge && previousDatasets.size && next.series) {
-        const series = sources(next).map((s, i) => previousDatasets.has(i) ? { data: null, dimensions: null, encode: null, ...s } : s);
-        next = { ...next, series: Array.isArray(next.series) ? series : series[0] };
-      }
+      const { next, patches } = nextOption(prepared.option, prepared.targets, opts);
       const axes = numericRules(option, list);
       const watch = axes.length && (prepared.result.mode === "html" || prepared.result.reason === "empty");
       chart.setOption(next, watch && opts?.lazyUpdate ? { ...opts, lazyUpdate: false } : opts);
@@ -1439,6 +1695,7 @@ function createHtmlLabels(chart, options = {}) {
           await latest;
           continue;
         }
+        await layout.ready();
         const current = watcher;
         const pending = current?.refresh();
         await pending;
@@ -1454,6 +1711,7 @@ function createHtmlLabels(chart, options = {}) {
       previousComponents = [];
       active?.abort();
       staged = void 0;
+      layout.release();
       engine.dispose();
     }
   };

@@ -24,7 +24,7 @@ export interface LabelParams {
     readonly componentIndex: number;
     /** -1 for axes, legend and title. */
     readonly seriesIndex: number;
-    /** Populated by ECharts for declarative series labels. */
+    /** Populated from the series model after layout. */
     readonly seriesName?: string;
     readonly labelRole?: 'label' | 'upperLabel' | 'title' | 'detail';
     /** Radar vertices retain the full row in value. */
@@ -51,6 +51,9 @@ export type LabelContent = HTMLElement | string | LabelComponent | null;
 export type LabelRenderer = (params: LabelParams) => LabelContent;
 export interface LabelRule {
     target?: LabelTarget;
+    /** Select a specific series label host after layout. */
+    labelRole?: LabelParams['labelRole'];
+    placeholder?: 'native' | 'hidden' | 'previous';
     /** Read numeric ticks from the chart after its initial layout and on zoom. */
     ticks?: 'auto';
     componentIndex?: number;
@@ -71,6 +74,8 @@ export interface LabelRule {
     priority?(params: LabelParams): number;
 }
 export interface Options {
+    /** Use ECharts' resolved data and native text hosts even for simple series. */
+    afterLayout?: boolean;
     pixelRatio?: number;
     maxLabels?: number;
     maxUniqueLabels?: number;

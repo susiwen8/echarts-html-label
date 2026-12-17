@@ -87,7 +87,21 @@ async function run(){
       chart.setOption({series:[Object.fromEntries(Object.keys(slots).map(k=>[k,disable]))]});
       await whenHtmlLabelsReady(chart);
       check(!pixels(chart),name+' native restore');
-      log.push(name+' '+n+' px');
+      const controller=EChartsHtmlLabel.createHtmlLabels(chart);
+      try {
+        const rules=Object.keys(slots).map(labelRole=>({labelRole,render:label.htmlFormatter,key:label.htmlKey}));
+        const plain={...base,animation:false,series:[{type,...opt,...Object.fromEntries(
+          Object.keys(slots).map(k=>[k,{show:true,...(k==='upperLabel'?{height:28}:{})}]))}]};
+        const before=seen.length;
+        const imperative=await controller.setOption(plain,rules,{notMerge:true});
+        check(imperative.rendered===expected && pixels(chart)>0 &&
+          JSON.stringify(seen.slice(before).map(p=>[p.dataIndex,p.name,p.labelRole,p.indicatorName,p.dimensionValue]))===JSON.stringify(summary),
+          name+' controller parity '+JSON.stringify(imperative));
+        chart.resize({width:720});
+        await controller.whenReady();
+        check(pixels(chart)>0 && seen.length===before+expected,name+' controller resize');
+      } finally {controller.dispose()}
+      log.push(name+' '+n+' px, both APIs');
     }catch(e){log.push('ERROR '+name+' '+e.message)}
     finally{chart.dispose()}
   }

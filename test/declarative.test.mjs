@@ -40,7 +40,7 @@ function setup({supported=true,paint=true}={}) {
     update(model,api);
     return whenHtmlLabelsReady(api);
   }
-  return {texts,attached,set,series};
+  return {texts,attached,set,series,model,data,api};
 }
 
 test('unsupported and progressive charts never run factories or hide native text',async()=>{
@@ -97,4 +97,55 @@ test('superseding a pending paint restores styles, releases the canvas and resol
   assert.equal((await first).reason,'disabled');
   assert.equal(attached.size,0);
   assert.equal(texts[0].style.text,'native 0');
+});
+
+test('shared admission filters run once per row outside the ECharts update, before states and budget',async()=>{
+  const a=setup(),calls=[],filtered=[];
+  a.model.option={htmlLabels:{maxLabels:1,maxUniqueLabels:2}};
+  const render=p=>{calls.push([p.dataIndex,p.state]);return p.name};
+  const label=htmlLabel({htmlFormatter:render,htmlFilter:p=>{filtered.push(p.dataIndex);return true},
+    htmlPriority:p=>p.dataIndex});
+  const task=a.set(label,{select:{label:{htmlFormatter:render}}});
+  assert.deepEqual(filtered,[]);
+  const result=await task;
+  assert.deepEqual(filtered,[0,1]);
+  assert.deepEqual(calls,[[1,'normal'],[1,'select']]);
+  assert.equal(result.rendered,2);
+  assert.equal(result.issues.length,2);
+  const filteredOut=await a.set({...label,htmlVisible:()=>false,htmlPlaceholder:'hidden'});
+  assert.equal(filteredOut.reason,'empty');
+  assert.equal(a.texts[1].style.text,'native 1');
+});
+
+test('declarative rules honor atomic fallback, invalidation and row-local errors',async()=>{
+  const a=setup();
+  const rules=[{render:p=>String(p.value),key:p=>p.dataIndex,filter:p=>{
+    if(!p.dataIndex)throw Error('bad filter');return true;
+  }}];
+  a.model.option={htmlLabels:{rules,overflowStrategy:'fallback'}};
+  assert.equal((await a.set()).reason,'error');
+  assert.equal(a.texts[1].style.text,'native 1');
+  a.model.option.htmlLabels.overflowStrategy='partial';
+  const mixed=await a.set();
+  assert.equal(mixed.issues[0].dataIndex,0);
+  assert.equal(mixed.rendered,1);
+  assert.equal((await a.set()).reused,1);
+  a.model.option.htmlLabels.pixelRatio=2;
+  assert.equal((await a.set()).rendered,1);
+  a.model.option.htmlLabels.maxBytes=-2;
+  assert.equal((await a.set()).reason,'error');
+  assert.equal(a.texts[1].style.text,'native 1');
+});
+
+test('unavailable or ambiguous view hosts leave native text intact',async()=>{
+  const a=setup();
+  const label=htmlLabel({htmlFormatter:()=>assert.fail('unexpected host')});
+  a.series.subType='gauge';
+  assert.equal((await a.set(undefined,{detail:label})).reason,'empty');
+  a.series.subType='radar';
+  a.series.coordinateSystem={getIndicatorAxes:()=>[{name:'missing'}]};
+  assert.equal((await a.set(label)).reason,'empty');
+  assert.equal(a.texts[0].style.text,'native 0');
+  a.model.option={htmlLabels:{rules:[{target:'legend',render:()=>assert.fail()}]}};
+  assert.equal((await a.set()).reason,'empty');
 });

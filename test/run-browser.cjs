@@ -44,6 +44,14 @@ async function check(browser, fallback, requireNative) {
   if (fallback) assert.match(series,/native fallback/);
   else if (requireNative) assert.match(series,/HTML snapshots/);
   assert.deepEqual(errors,[]);
+  await page.goto(pathToFileURL(path.join(__dirname,'parity.html')).href);
+  await page.waitForFunction(() => /^(PASS|FAIL)/.test(document.querySelector('#results').textContent));
+  const parity = await page.locator('#results').textContent();
+  console.log(parity);
+  assert.match(parity,/^PASS/);
+  if (fallback) assert.match(parity,/fallback without factories/);
+  else if (requireNative) assert.match(parity,/controller transformed dataset/);
+  assert.deepEqual(errors,[]);
   await page.close();
 }
 

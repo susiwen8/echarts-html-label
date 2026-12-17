@@ -1,11 +1,15 @@
 import type { EChartsOption } from 'echarts';
-import type { Chart, LabelParams, LabelRenderer, LabelRule, LabelState, Result } from './index.js';
+import { hosts, componentHosts, paramsFor, type Api, type Global, type Model, type Style, type Text } from './hosts.js';
+import type { Chart, Options, UpdateOptions, LabelParams, LabelRenderer, LabelRule, LabelState, Result } from './index.js';
 import type { Tile } from './bitmap.js';
 import { createEngine, tileFor, tokenStyle, type Target } from './engine.js';
 
 export interface HtmlLabelFields {
   renderMode?: 'html' | 'native';
   htmlFormatter?: LabelRenderer;
+  htmlFilter?: LabelRule['filter'];
+  htmlVisible?: LabelRule['visible'];
+  htmlPriority?: LabelRule['priority'];
   htmlCache?: 'auto' | false;
   htmlKey?: LabelRule['key'];
   htmlVersion?: string | number;
@@ -27,7 +31,10 @@ type WithLabels<S> = S extends Gauge ? S & {title?:HtmlLabelFields;detail?:HtmlL
       & (S extends {type?:'treemap'} ? {upperLabel?:HtmlLabelFields} : {}) }
   : S;
 type Series = WithLabels<NativeSeries>;
-export type HtmlEChartsOption = Omit<EChartsOption,'series'> & {series?:Series | Series[]};
+export type HtmlEChartsOption = Omit<EChartsOption,'series'> & {
+  series?:Series | Series[];
+  htmlLabels?: Omit<Options,'afterLayout'> & {rules?:LabelRule[]};
+};
 
 /** A typed label usable inside a standard EChartsOption. */
 export function htmlLabel<T extends NonNullable<Supported['label'] | Gauge['title'] | Gauge['detail']> & HtmlLabelFields>(
@@ -36,54 +43,11 @@ export function htmlLabel<T extends NonNullable<Supported['label'] | Gauge['titl
   return {show:true,...config,renderMode:'html' as const};
 }
 
-// Narrow structural adapter for both full ECharts and echarts/core builds.
-type Style = Record<string,any>;
-interface Text {
-  currentStates?:string[];
-  clearStates(noAnimation:boolean):void;
-  useStates(states:string[],noAnimation:boolean):void;
-  style:Style;
-  useStyle(style:Style):void;
-  ensureState(name:string):{style?:Style};
-}
-interface Host {
-  type?:string;
-  __dimIdx?:number;
-  traverse?(cb:(child:Host)=>void):void;
-  getTextContent?():Text|null;
-  getSymbolPath?():Host;
-}
-interface Data {
-  tree?:{root?:{dataIndex:number}};
-  getItemLayout?(i:number):unknown;
-  count():number;
-  getItemGraphicEl(i:number):Host|undefined;
-  getItemModel(i:number):{get(path:string[]):unknown};
-  getDimension(dim:number):string;
-  get(dim:string,i:number):unknown;
-}
-type Role = NonNullable<LabelParams['labelRole']>;
-type Slots = Partial<Record<Role,Label>>;
 type Label = HtmlLabelFields & {show?:boolean;formatter?:unknown};
-interface Model {
-  subType:string;
-  pipelineContext?:{large?:boolean;progressiveRender?:boolean};
-  option:Slots & Partial<Record<State,Slots>>;
-  isAnimationEnabled?():boolean;
-  getData():Data;
-  getDataParams(i:number):Record<string,any>;
-}
-interface Api {
-  getDom():HTMLElement;
-  getZr():{painter:{getType():string};refreshImmediately():void};
-  isDisposed():boolean;
-  isSSR?():boolean;
-  updateLabelLayout?():void;
-}
-interface Global { eachSeries(cb:(s:Model)=>void):void }
+// Full and modular ECharts builds expose distinct nominal model types in 6.0.
 interface Registers {
-  registerPostUpdate(cb:(model:Global,api:Api)=>void):void;
-  registerUpdateLifecycle(name:'series:beforeupdate',cb:(model:Global,api:Api)=>void):void;
+  registerPostUpdate(cb:(model:unknown,api:unknown)=>void):void;
+  registerUpdateLifecycle(name:'series:beforeupdate',cb:(model:unknown,api:{getZr():object})=>void):void;
 }
 const states:State[] = ['emphasis','select','blur'];
 const supported = new Set<string>(labelTypes);
@@ -105,111 +69,55 @@ function optedIn(series:Model) {
     || (series.subType==='treemap' && enabled(o.upperLabel)));
 }
 
-function paramsFor(series:Model,data:Data,index:number):LabelParams {
-  const p = series.getDataParams(index);
-  const encoded:Record<string,unknown[]> = Object.create(null);
-  for (const [key,dims] of Object.entries(p.encode ?? {})) {
-    if (!Array.isArray(dims)) continue;
-    encoded[key] = dims.map(dim=>{
-      if (Array.isArray(p.value)) return p.value[dim];
-      const name = data.getDimension(dim);
-      if (p.value && typeof p.value==='object') return p.value[name];
-      return data.get(name,index);
-    });
-  }
-  return {...p,target:'series',seriesIndex:p.seriesIndex,componentIndex:p.seriesIndex,
-    name:String(p.name ?? ''),dataIndex:p.dataIndex,data:p.data,value:p.value,
-    state:'normal',dimensionNames:p.dimensionNames ?? [],encoded};
+function slot(rule:LabelRule):Label {
+  return {renderMode:'html',htmlFormatter:rule.render,htmlWidth:rule.width,htmlHeight:rule.height,
+    htmlCache:rule.cache,htmlKey:rule.key,htmlVersion:rule.version,htmlPlaceholder:rule.placeholder,
+    htmlVisible:rule.visible,htmlFilter:rule.filter,htmlPriority:rule.priority};
 }
 
-// Gauge text is separate from its pointer. Keep the ECharts 6 view fields
-// and radar symbol metadata isolated here, and skip missing hosts safely.
-interface GaugeView { _titleEls?:Text[];_detailEls?:Text[] }
-interface ViewApi { getViewOfSeriesModel?(s:Model):GaugeView }
-interface RadarCoord {getIndicatorAxes?():{name:string}[]}
-interface TreeLayout {width:number;height:number;borderWidth:number;upperLabelHeight:number}
-type Emit = (text:Text,role:Role,current:()=>boolean,extra?:Partial<LabelParams>)=>void;
-function hosts(series:Model,api:Api,data:Data) {
-  const type = series.subType;
-  if (type==='gauge') {
-    const view = (api as ViewApi).getViewOfSeriesModel?.(series);
-    return (i:number,emit:Emit)=>{
-      const title = view?._titleEls?.[i];
-      const detail = view?._detailEls?.[i];
-      if (title) emit(title,'title',()=>view?._titleEls?.[i]===title);
-      // Native value tweens rewrite text on every frame.
-      if (detail && !(series.isAnimationEnabled?.() && data.getItemModel(i).get(['detail','valueAnimation']))) {
-        emit(detail,'detail',()=>view?._detailEls?.[i]===detail);
-      }
+function addItem(items:Item[],targets:Target[],text:Text,current:()=>boolean,params:LabelParams,
+  label:Label & {htmlFormatter:LabelRenderer},override:(state:State)=>Label|undefined) {
+  const item:Item = {text,current,targets:{},nativeStates:new Set(),placeholder:label.htmlPlaceholder};
+  const add = (state:LabelState, config:Label, render:LabelRenderer) => {
+    const rule:LabelRule = {
+      render,states:state==='normal' ? undefined : {[state]:render},
+      width:config.htmlWidth,height:config.htmlHeight,filter:config.htmlFilter,
+      visible:config.htmlVisible,priority:config.htmlPriority,
+      cache:config.htmlCache,key:config.htmlKey,version:config.htmlVersion
     };
-  }
-  const axes = type==='radar'
-    ? (series as Model & {coordinateSystem?:RadarCoord}).coordinateSystem?.getIndicatorAxes?.() : undefined;
-  return (i:number,emit:Emit)=>{
-    // ECharts adds a synthetic parent above the user's top-level regions.
-    if (type==='treemap' && data.tree?.root?.dataIndex===i) return;
-    const root = data.getItemGraphicEl(i);
-    if (!root) return;
-    function visit(host:Host) {
-      const text = host.getTextContent?.();
-      if (!text) return;
-      const current = ()=>data.getItemGraphicEl(i)===root && host.getTextContent?.()===text;
-      if (type==='radar') {
-        const dim = host.__dimIdx;
-        if (dim===undefined || !Number.isInteger(dim)) return;
-        emit(text,'label',current,{dimensionIndex:dim,indicatorName:axes?.[dim]?.name,
-          dimensionValue:data.get(data.getDimension(dim),i)});
-      } else if (type==='treemap') {
-        const upper = host===root;
-        const layout = data.getItemLayout?.(i) as TreeLayout|undefined;
-        const inset = (layout?.borderWidth ?? 0)*2;
-        emit(text,upper?'upperLabel':'label',current,layout ? {
-          availableWidth:Math.max(0,layout.width-inset),
-          availableHeight:Math.max(0,upper ? layout.upperLabelHeight : layout.height-inset)
-        } : undefined);
-      } else emit(text,'label',current);
-    }
-    if (type==='radar' || type==='map' || type==='effectScatter' || type==='pictorialBar' || type==='treemap') {
-      visit(root);
-      root.traverse?.(child=>{ if (child!==root) visit(child); });
-    } else visit(root.getTextContent?.() ? root : root.getSymbolPath?.() ?? root);
+    const target:Target = {params:state==='normal' ? params : {...params,state},rule,base:item.targets.normal};
+    item.targets[state] = target;
+    targets.push(target);
   };
+  add('normal',label,label.htmlFormatter);
+  for (const state of states) {
+    const next = override(state);
+    if (!next) continue;
+    if (next.renderMode==='native' || next.show===false) item.nativeStates.add(state);
+    else if (typeof next.htmlFormatter==='function') add(state,{...label,...next},next.htmlFormatter);
+    else if (next.formatter!=null) item.nativeStates.add(state);
+  }
+  items.push(item);
 }
 
-function collect(series:Model,api:Api,items:Item[],targets:Target[]) {
+function collect(series:Model,api:Api,items:Item[],targets:Target[],rules:LabelRule[]) {
   const option = series.option;
   const data = series.getData();
   const find = hosts(series,api,data);
   const seen = new Set<Text>();
+  const matches = rules.filter(r=>(r.target ?? 'series')==='series' && (r.seriesIndex ?? 0)===(series.seriesIndex ?? 0));
   for (let i=0;i<data.count();i++) {
     let row:LabelParams|undefined;
     find(i,(text,role,current,extra)=>{
-      const label = option[role];
+      const rule = matches.find(r=>(r.labelRole ?? (series.subType==='gauge'?'detail':'label'))===role);
+      const label = rule ? slot(rule) : option[role];
       if (!enabled(label) || seen.has(text) || !data.getItemModel(i).get([role,'show'])) return;
       seen.add(text);
       row ??= paramsFor(series,data,i);
-      const params = {...row,labelRole:role,...extra};
-      const item:Item = {text,current,targets:{},nativeStates:new Set(),placeholder:label.htmlPlaceholder};
-      const add = (state:LabelState, config:Label, render:LabelRenderer) => {
-        const rule:LabelRule = {
-          render,states:state==='normal' ? undefined : {[state]:render},
-          width:config.htmlWidth,height:config.htmlHeight,
-          cache:config.htmlCache,key:config.htmlKey,version:config.htmlVersion
-        };
-        const target:Target = {params:state==='normal' ? params : {...params,state},rule,priority:0};
-        item.targets[state] = target;
-        targets.push(target);
-      };
-      add('normal',label,label.htmlFormatter);
-      for (const state of states) {
-        const override = option[state]?.[role];
-        if (!override) continue;
-        if (override.renderMode==='native' || override.show===false) item.nativeStates.add(state);
-        else if (typeof override.htmlFormatter==='function') {
-          add(state,{...label,...override},override.htmlFormatter);
-        } else if (override.formatter!=null) item.nativeStates.add(state);
-      }
-      items.push(item);
+      addItem(items,targets,text,current,{...row,labelRole:role,...extra},label,state=>{
+        const render = rule?.states?.[state];
+        return render ? {htmlFormatter:render} : option[state]?.[role];
+      });
     });
   }
 }
@@ -258,7 +166,11 @@ function patch(item:Item,tiles:Tiles,hidden=false) {
   });
 }
 
+type Engine = ReturnType<typeof createEngine>;
+interface Binding {rules:LabelRule[];engine:Engine}
+const controllers = new WeakMap<object,Binding>();
 interface Session {
+  signature:string;
   engine:ReturnType<typeof createEngine>;
   previous:WeakMap<Text,{tile:Tile;render:LabelRenderer;seriesId?:string}>;
   undo:Array<()=>void>;
@@ -279,17 +191,34 @@ function update(model:Global,api:Api) {
   const zr = api.getZr();
   let session = sessions.get(zr);
   if (session) stop(session);
+  const binding = controllers.get(zr);
+  const config = model.option?.htmlLabels as HtmlEChartsOption['htmlLabels'];
+  const {rules:declared=[],...options} = config ?? {};
+  const rules = binding?.rules ?? (Array.isArray(declared) ? declared.filter(r=>r && typeof r.render==='function') : []);
+  const components = rules.filter(r=>r?.target && r.target!=='series');
   const series:Model[] = [];
   model.eachSeries(s=>{
     if (s.pipelineContext?.large || s.pipelineContext?.progressiveRender) return;
-    if (optedIn(s)) series.push(s);
+    if (optedIn(s) || ((supported.has(s.subType) || s.subType==='gauge') && rules.some(rule=>
+      (rule.target ?? 'series')==='series' && (rule.seriesIndex ?? 0)===(s.seriesIndex ?? 0)))) series.push(s);
   });
-  if (!series.length || api.isSSR?.()) {
+  if ((!series.length && !components.length) || api.isSSR?.()) {
     sessions.delete(zr);
     return;
   }
-  if (!session) {
-    session = {engine:createEngine(api,{},'declarative'),previous:new WeakMap(),undo:[]};
+  const signature = binding ? 'controller' : JSON.stringify([options.pixelRatio,options.maxLabels,
+    options.maxUniqueLabels,options.maxCacheEntries,options.maxBytes,options.timeoutMs,options.waitForAssets,
+    options.overflowStrategy]);
+  if (!session || session.signature!==signature || (binding && binding.engine!==session.engine)) {
+    try {
+      session = {signature,engine:binding?.engine ?? createEngine(api,options,'declarative'),previous:new WeakMap(),undo:[]};
+    } catch (error) {
+      // Configuration errors must not break ECharts' own update.
+      session = {signature:'invalid',engine:createEngine(api,{},'declarative'),previous:new WeakMap(),
+        undo:[],ready:Promise.resolve(native('error',error))};
+      sessions.set(zr,session);
+      return;
+    }
     sessions.set(zr,session);
   }
   const owner = session;
@@ -308,8 +237,26 @@ function update(model:Global,api:Api) {
     // Only collect synchronously. User formatters must run outside setOption.
     if (zr.painter.getType()!=='canvas') return native('unsupported');
     const batch = await owner.engine.render(()=>{
+      const keys = new Set<string>();
+      for (const rule of rules) {
+        const target = rule.target ?? 'series';
+        const index = target==='series' || target==='markLine' || target==='markPoint'
+          ? rule.seriesIndex ?? 0 : rule.componentIndex ?? 0;
+        const key = [target,index,target==='series' ? rule.labelRole ?? 'label' : ''].join('/');
+        if (keys.has(key)) throw new TypeError('Duplicate rule for '+key);
+        keys.add(key);
+      }
       const targets:Target[] = [];
-      for (const s of series) collect(s,api,items,targets);
+      for (const s of series) collect(s,api,items,targets,rules);
+      for (const rule of components) {
+        const target = rule.target!;
+        const index = (target==='markPoint' || target==='markLine' ? rule.seriesIndex : rule.componentIndex) ?? 0;
+        const label = slot(rule);
+        if (!enabled(label)) continue;
+        componentHosts(model,api,target,index,(text,params,current)=>{
+          addItem(items,targets,text,current,params,label,state=>({htmlFormatter:rule.states?.[state]}));
+        });
+      }
       for (const item of items) {
         if (item.placeholder==='hidden') placeholders.push(patch(item,{},true));
         if (item.placeholder==='previous') {
@@ -321,7 +268,7 @@ function update(model:Global,api:Api) {
         }
       }
       return targets;
-    },job.signal);
+    },job.signal,undefined,true);
     if (stale()) return cancelled();
     const hadPlaceholder = placeholders.length>0;
     restore();
@@ -359,13 +306,61 @@ function update(model:Global,api:Api) {
   });
 }
 
+// The controller supplies rules out of band, so callbacks never enter the chart option.
+// When install is absent, a single explicit submission can still use resolved geometry.
+export function layoutController(chart:Chart,engine:Engine) {
+  const host = chart as Chart & Api & {getModel?():Global};
+  let bound:object|undefined;
+  const available = ()=>typeof host.getModel==='function' && !!chart.getZr?.();
+  function cancel() {
+    const session = bound && sessions.get(bound);
+    if (session?.engine===engine) {
+      session.controller?.abort();
+      session.previous = new WeakMap();
+    }
+  }
+  function release() {
+    if (!bound) return;
+    if (controllers.get(bound)?.engine!==engine) { bound=undefined; return; }
+    const session = sessions.get(bound);
+    if (session) stop(session);
+    sessions.delete(bound);
+    controllers.delete(bound);
+    bound = undefined;
+  }
+  async function ready() {
+    while (bound) {
+      const pending = sessions.get(bound)?.ready;
+      if (!pending) return;
+      const result = await pending;
+      if (bound && sessions.get(bound)?.ready===pending) return result;
+    }
+  }
+  async function submit(option:Style,rules:LabelRule[],opts?:UpdateOptions):Promise<Result> {
+    const zr = bound = host.getZr();
+    const previous = sessions.get(zr);
+    if (previous) stop(previous);
+    const last = previous?.ready;
+    controllers.set(zr,{rules,engine});
+    try {
+      chart.setOption(option,opts?.lazyUpdate ? {...opts,lazyUpdate:false} : opts);
+      if (sessions.get(zr)?.ready===last) update(host.getModel!(),host);
+      return await ready() ?? native('disabled');
+    } catch (error) {
+      release();
+      throw error;
+    }
+  }
+  return {available,submit,ready,cancel,release};
+}
+
 /** Register before echarts.init. Nothing is attached to the chart prototype. */
 export function install(registers:Registers) {
   registers.registerUpdateLifecycle('series:beforeupdate',(_model,api)=>{
     const session = sessions.get(api.getZr());
     if (session) stop(session);
   });
-  registers.registerPostUpdate(update);
+  registers.registerPostUpdate((model,api)=>update(model as Global,api as Api));
 }
 
 /** Wait across the next ECharts frame (including lazyUpdate) and superseding jobs. */

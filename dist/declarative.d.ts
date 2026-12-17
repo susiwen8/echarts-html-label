@@ -1,8 +1,13 @@
 import type { EChartsOption } from 'echarts';
-import type { Chart, LabelParams, LabelRenderer, LabelRule, LabelState, Result } from './index.js';
+import { type Style } from './hosts.js';
+import type { Chart, Options, UpdateOptions, LabelRenderer, LabelRule, LabelState, Result } from './index.js';
+import { createEngine } from './engine.js';
 export interface HtmlLabelFields {
     renderMode?: 'html' | 'native';
     htmlFormatter?: LabelRenderer;
+    htmlFilter?: LabelRule['filter'];
+    htmlVisible?: LabelRule['visible'];
+    htmlPriority?: LabelRule['priority'];
     htmlCache?: 'auto' | false;
     htmlKey?: LabelRule['key'];
     htmlVersion?: string | number;
@@ -40,6 +45,9 @@ type WithLabels<S> = S extends Gauge ? S & {
 type Series = WithLabels<NativeSeries>;
 export type HtmlEChartsOption = Omit<EChartsOption, 'series'> & {
     series?: Series | Series[];
+    htmlLabels?: Omit<Options, 'afterLayout'> & {
+        rules?: LabelRule[];
+    };
 };
 /** A typed label usable inside a standard EChartsOption. */
 export declare function htmlLabel<T extends NonNullable<Supported['label'] | Gauge['title'] | Gauge['detail']> & HtmlLabelFields>(config: T & {
@@ -51,75 +59,20 @@ export declare function htmlLabel<T extends NonNullable<Supported['label'] | Gau
     renderMode: "html";
     htmlFormatter: LabelRenderer;
 };
-type Style = Record<string, any>;
-interface Text {
-    currentStates?: string[];
-    clearStates(noAnimation: boolean): void;
-    useStates(states: string[], noAnimation: boolean): void;
-    style: Style;
-    useStyle(style: Style): void;
-    ensureState(name: string): {
-        style?: Style;
-    };
-}
-interface Host {
-    type?: string;
-    __dimIdx?: number;
-    traverse?(cb: (child: Host) => void): void;
-    getTextContent?(): Text | null;
-    getSymbolPath?(): Host;
-}
-interface Data {
-    tree?: {
-        root?: {
-            dataIndex: number;
-        };
-    };
-    getItemLayout?(i: number): unknown;
-    count(): number;
-    getItemGraphicEl(i: number): Host | undefined;
-    getItemModel(i: number): {
-        get(path: string[]): unknown;
-    };
-    getDimension(dim: number): string;
-    get(dim: string, i: number): unknown;
-}
-type Role = NonNullable<LabelParams['labelRole']>;
-type Slots = Partial<Record<Role, Label>>;
-type Label = HtmlLabelFields & {
-    show?: boolean;
-    formatter?: unknown;
-};
-interface Model {
-    subType: string;
-    pipelineContext?: {
-        large?: boolean;
-        progressiveRender?: boolean;
-    };
-    option: Slots & Partial<Record<State, Slots>>;
-    isAnimationEnabled?(): boolean;
-    getData(): Data;
-    getDataParams(i: number): Record<string, any>;
-}
-interface Api {
-    getDom(): HTMLElement;
-    getZr(): {
-        painter: {
-            getType(): string;
-        };
-        refreshImmediately(): void;
-    };
-    isDisposed(): boolean;
-    isSSR?(): boolean;
-    updateLabelLayout?(): void;
-}
-interface Global {
-    eachSeries(cb: (s: Model) => void): void;
-}
 interface Registers {
-    registerPostUpdate(cb: (model: Global, api: Api) => void): void;
-    registerUpdateLifecycle(name: 'series:beforeupdate', cb: (model: Global, api: Api) => void): void;
+    registerPostUpdate(cb: (model: unknown, api: unknown) => void): void;
+    registerUpdateLifecycle(name: 'series:beforeupdate', cb: (model: unknown, api: {
+        getZr(): object;
+    }) => void): void;
 }
+type Engine = ReturnType<typeof createEngine>;
+export declare function layoutController(chart: Chart, engine: Engine): {
+    available: () => boolean;
+    submit: (option: Style, rules: LabelRule[], opts?: UpdateOptions) => Promise<Result>;
+    ready: () => Promise<Result | undefined>;
+    cancel: () => void;
+    release: () => void;
+};
 /** Register before echarts.init. Nothing is attached to the chart prototype. */
 export declare function install(registers: Registers): void;
 /** Wait across the next ECharts frame (including lazyUpdate) and superseding jobs. */
