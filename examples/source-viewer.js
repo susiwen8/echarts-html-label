@@ -35,13 +35,18 @@
     code.parentElement.scrollLeft = 0;
   }
 
+  function isScene() {
+    return !!document.querySelector('#examples [aria-current][data-scene]');
+  }
+
   function isSeries() {
     return !!document.querySelector('#examples [aria-current][data-series]');
   }
 
   function showChart() {
     if (file === 'demo.css') {
-      const markers = { graph: '.ehl-person {', calendar: '.ehl-day {',
+      const markers = { people: '.cast-card {', stocks: '.stock-tile {', kpi: '.metric-card {',
+        graph: '.ehl-person {', calendar: '.ehl-day {',
         components: '.component-label {', interactive: '.channel-tile {' };
       const marker = markers[location.hash.slice(1)];
       locate(marker || (isSeries() ? '.ehl-tag {' : '.tile {'));
@@ -58,6 +63,15 @@
   }
 
   function showFile(name) {
+    if (/^(demo|scenes)\./.test(name)) {
+      const base = isScene() ? 'scenes' : 'demo';
+      for (const button of files) {
+        if (button.dataset.file !== 'demo.css') {
+          button.textContent = button.dataset.file = base + button.dataset.file.slice(-3);
+        }
+      }
+      if (name !== 'demo.css') name = base + name.slice(-3);
+    }
     file = name;
     for (const button of files) {
       button.setAttribute('aria-pressed', String(button.dataset.file === file));
@@ -91,15 +105,19 @@
   }
   if (chartButton) chartButton.onclick = showChart;
   if (shortcuts) document.getElementById('tileSource').onclick = () => locate(file.startsWith('benchmark.') ? 'const templates'
+    : location.hash === '#people' ? 'function characterTile(' : location.hash === '#stocks' ? 'function stockTile('
+    : location.hash === '#kpi' ? 'function metricTile('
     : location.hash === '#graph' ? 'function person(' : location.hash === '#calendar' ? 'function day('
     : isSeries() ? 'function render(' : location.hash === '#interactive' ? 'const channelTile'
     : location.hash === '#components' ? 'const componentRenderer' : 'function tile(');
-  if (shortcuts) document.getElementById('setupSource').onclick = () => locate(isSeries() ? 'const defaults = htmlLabel' : 'const rule');
+  if (shortcuts) document.getElementById('setupSource').onclick = () => locate(isScene() ? '// 接入扩展' : isSeries() ? 'const defaults = htmlLabel' : 'const rule');
   for (const mode of document.querySelectorAll('.framework-demo .modes button')) {
     mode.addEventListener('click',()=>{ if (!panel.hidden) showFile('main.ts'); });
   }
   window.addEventListener('hashchange', () => {
-    if (!panel.hidden) showChart();
+    if (panel.hidden) return;
+    if (isScene() !== files[0].dataset.file.startsWith('scenes.')) showFile(file);
+    else showChart();
   });
   copy.onclick = async () => {
     const name = file;

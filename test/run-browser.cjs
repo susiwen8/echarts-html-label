@@ -51,6 +51,22 @@ async function check(browser, fallback, requireNative) {
   assert.match(parity,/^PASS/);
   if (fallback) assert.match(parity,/fallback without factories/);
   else if (requireNative) assert.match(parity,/controller transformed dataset/);
+  if (fallback) {
+    const gallery = pathToFileURL(path.join(__dirname,'../examples/index.html'));
+    gallery.hash='people';
+    await page.goto(gallery.href);
+    await page.evaluate(()=>window.initialRender);
+    for (const id of ['people','stocks','kpi']) {
+      await page.locator('#examples a[href="#'+id+'"]').click();
+      await page.waitForFunction(id=>document.querySelector('#examples [aria-current]')?.hash==='#'+id
+        && !document.getElementById('save').disabled,id);
+      assert.ok(await page.locator('#cssMode').isDisabled());
+      assert.equal(await page.locator('#status').getAttribute('data-mode'),'native');
+      assert.match(await page.locator('#notice').textContent(),/不支持 HTML-in-Canvas/);
+      assert.equal(await page.locator('[data-ehl-layer],[data-ehl-viewport],.cast-card,.stock-tile,.metric-card').count(),0);
+    }
+    console.log('PASS featured scenes without HTML-in-Canvas');
+  }
   assert.deepEqual(errors,[]);
   await page.close();
 }
@@ -136,7 +152,7 @@ async function checkDemo(browser) {
     await page.evaluate(()=>window.initialRender);
     assert.match(await stats.textContent(), /新绘制 28/);
     const ids=await page.locator('#examples a').evaluateAll(links=>links.map(link=>link.hash));
-    assert.equal(new Set(ids).size,20);
+    assert.equal(new Set(ids).size,23);
     assert.equal(await page.locator('a[href*="series.html"]').count(),0);
     const instance=await page.evaluateHandle(()=>echarts.getInstanceByDom(document.getElementById('chart')));
     for (const id of ids) {
@@ -175,6 +191,69 @@ async function checkDemo(browser) {
     await page.locator('#save').click();
     assert.equal((await download).suggestedFilename(),'echarts-graph-html-3x.png');
     console.log('PASS unified gallery, old links, source, rendering modes, PNG and mobile width');
+    // The source panel stays open while navigating between demos and scenes.
+    await page.setViewportSize({width:1280,height:960});
+    await page.waitForFunction(c => c.getWidth() > 800 && !document.getElementById('save').disabled,instance);
+    const ready = id => page.waitForFunction(id => location.hash === '#'+id
+      && document.querySelector('#examples [aria-current]')?.hash === '#'+id
+      && document.querySelector('#status').dataset.mode === 'html'
+      && !document.getElementById('save').disabled, id);
+    const series = () => page.evaluate(c => c.getOption().series.map(({data,links})=>({data,links})), instance);
+    for (const [id,count,renderer,style] of [
+      ['people',9,'characterTile','cast-card'], ['stocks',20,'stockTile','stock-tile'], ['kpi',4,'metricTile','metric-card']
+    ]) {
+      await page.locator('#examples a[href="#'+id+'"]').click();
+      await ready(id);
+      assert.equal(await page.locator('[data-file][aria-pressed=true]').getAttribute('data-file'), 'scenes.ts');
+      const title = await page.locator('#examples [aria-current]').textContent();
+      assert.ok((await line.textContent()).includes(title+'配置'));
+      await page.locator('#tileSource').click();
+      assert.ok((await line.textContent()).includes('function '+renderer+'('));
+      await page.locator('[data-file="demo.css"]').click();
+      assert.ok((await line.textContent()).includes('.'+style+' {'));
+      await page.locator('[data-file="scenes.js"]').click();
+      assert.ok((await line.textContent()).includes(title+'配置'));
+      await page.locator('[data-file="scenes.ts"]').click();
+      await page.locator('#again').click();
+      await ready(id);
+      assert.match(await stats.textContent(),new RegExp('新绘制 0.*复用 '+count+'$'));
+      const before = await series();
+      if (id === 'people') {
+        const x = await page.evaluate(c=>c.getWidth()/2,instance);
+        for (const selected of [true,false]) {
+          await page.locator('#chart').click({position:{x,y:72}});
+          await ready(id);
+          const graph = (await series())[0];
+          assert.equal(graph.data[1].chosen,selected);
+          assert.equal(graph.links.filter(d=>d.label.show).length,selected?4:10);
+        }
+      } else {
+        await page.locator('#change').click();
+        await ready(id);
+        const after = await series();
+        if (id === 'stocks') {
+          assert.notEqual(before[0].data[0].children[0].price,after[0].data[0].children[0].price);
+          assert.equal(after[0].data.flatMap(d=>d.children).length,16);
+        } else {
+          assert.deepEqual(after[1].data,before[2].data);
+          assert.deepEqual(after[0].data[0].values,after[2].data);
+          assert.notDeepEqual(before[3].data,after[3].data);
+          assert.equal(after[3].data.reduce((s,d)=>s+d.value,0),after[0].data[1].values.reduce((s,n)=>s+n,0));
+        }
+      }
+      await page.locator('#richMode').click();
+      await page.waitForSelector('#status[data-mode=native]');
+      await page.locator('#cssMode').click();
+      await ready(id);
+      const png = page.waitForEvent('download');
+      await page.locator('#save').click();
+      assert.equal((await png).suggestedFilename(),'echarts-'+id+'-html-3x.png');
+    }
+    await page.locator('#examples a[href="#bar"]').click();
+    await ready('bar');
+    assert.equal(await page.locator('[data-file][aria-pressed=true]').getAttribute('data-file'), 'demo.ts');
+    assert.match(await line.textContent(),/柱状图配置/);
+    console.log('PASS featured scenes, selection, market and KPI updates, cache, source, modes and PNG');
   } finally {
     await page.close();
   }

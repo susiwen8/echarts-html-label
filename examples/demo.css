@@ -261,23 +261,29 @@ h2 { font-size: 18px; font-weight: 650 }
 .catalog #chart { flex:1 0 auto; height:clamp(405px,48vh,510px) }
 #examples {
   display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-content:start;
-  gap:4px; padding:14px; background:#fafbff; border-right:1px solid var(--line)
+  gap:3px; padding:12px; background:#fafbff; border-right:1px solid var(--line)
 }
 #examples span {
   grid-column:1/-1; color:#707b95; font-size:12px; font-weight:600;
-  letter-spacing:.07em; padding:12px 10px 3px
+  letter-spacing:.07em; padding:7px 10px 3px
 }
 #examples span:first-child { padding-top:3px }
-#examples a { font-size:14px; padding:6px 10px; border-radius:7px }
+#examples a { font-size:14px; padding:4px 10px; border-radius:7px }
+#examples a[data-scene] { grid-column:1/-1 }
+.catalog #chart[data-scene] { height:506px }
+.catalog #chart[data-scene="stocks"] { height:550px }
+.catalog #chart[data-scene="stocks"][data-narrow] { height:620px }
+.catalog #chart[data-scene="kpi"][data-narrow] { height:760px }
 #examples a:hover { background:#f0f2fb }
 #examples a[aria-current] { background:#e8e9ff; color:#483ed1; font-weight:650 }
 @media (max-width:960px) {
   .catalog { display:block }
   #examples {
-    grid-template-columns:repeat(5,minmax(0,1fr)); padding:10px; gap:4px;
+    grid-template-columns:repeat(15,minmax(0,1fr)); padding:10px; gap:4px;
     border-right:0; border-bottom:1px solid var(--line)
   }
-  #examples a { justify-content:center; padding:6px 0; font-size:13px }
+  #examples a[data-scene] { grid-column:span 5 }
+  #examples a { grid-column:span 3; justify-content:center; padding:6px 0; font-size:13px }
   #examples span { display:none }
 }
 @media (max-width:720px) {
@@ -287,7 +293,8 @@ h2 { font-size: 18px; font-weight: 650 }
   #examples a { font-size:12px }
 }
 @media (max-width:355px) {
-  #examples { grid-template-columns:repeat(4,minmax(0,1fr)) }
+  #examples { grid-template-columns:repeat(12,minmax(0,1fr)) }
+  #examples a[data-scene] { grid-column:span 4; font-size:11px }
 }
 .ehl-tag,.ehl-person,.ehl-day {
   display:flex; align-items:center; gap:7px; color:#19243d;
@@ -312,4 +319,51 @@ h2 { font-size: 18px; font-weight: 650 }
   .ehl-person em { font-size:10px }
   .ehl-tag { font-size:11px; gap:4px; padding:3px 5px }
   .ehl-day { font-size:10px }
+}
+
+/* 精选案例的标签由扩展绘制到 Canvas。 */
+.cast-card,.stock-tile,.stock-sector,.metric-card {
+  font:500 12px/1.25 system-ui,"PingFang SC",sans-serif; white-space:nowrap;
+  font-variant-numeric:tabular-nums; box-sizing:border-box
+}
+.cast-card {
+  display:flex; align-items:center; gap:7px; position:relative; width:148px; height:72px;
+  padding:7px; border:1.5px solid var(--ink); border-radius:13px; color:var(--ink);
+  background:linear-gradient(110deg,var(--paper),#fff 65%)
+}
+.cast-card svg { border-radius:50% }
+.cast-card strong { display:block; font-size:17px; letter-spacing:.04em }
+.cast-card span { display:block; margin-top:4px; color:#655e58; font-size:11px }
+.cast-card b {
+  position:absolute; top:0; right:0; padding:3px; font-size:10px;
+  background:var(--ink); color:white; border-radius:0 10px 0 7px
+}
+.cast-card.chosen { background:var(--paper); box-shadow:inset 0 0 0 3px var(--ink) }
+.cast-card.small { flex-direction:column; justify-content:center; gap:2px; width:63px; height:94px; text-align:center }
+.cast-card.small svg { width:46px !important; height:46px !important; flex-shrink:0 }
+.cast-card.small strong { font-size:13px }
+.cast-card.small span { font-size:10px; margin-top:1px }
+.stock-tile {
+  display:flex; flex-direction:column; align-items:center; gap:2px; color:#fff; line-height:1.15
+}
+.stock-tile strong { font-size:1em; font-weight:750; letter-spacing:.02em }
+.stock-tile b { font-size:.9em; font-weight:600 }
+.stock-tile span { font-size:12px; color:#ffffffe0 }
+.stock-tile svg { margin-top:4px }
+.stock-sector { display:flex; align-items:center; color:#f1f5ff; gap:10px; font-weight:650 }
+.stock-sector .gain { color:#ff9198 }
+.stock-sector .loss { color:#6fe0bf }
+.metric-card {
+  display:flex; flex-direction:column; justify-content:space-between; height:115px;
+  color:#202c4a; background:white; border-radius:12px; padding:12px;
+  border:1px solid #e2e8f4
+}
+.metric-card div { display:flex; align-items:center; justify-content:space-between; color:#53617c; font-weight:600 }
+.metric-card b { padding:3px 5px; border-radius:5px; font-size:11px }
+.metric-card .positive { background:#def7ee; color:#05745c }
+.metric-card .negative { background:#ffe9ed; color:#b22c48 }
+.metric-card strong { font-size:22px; letter-spacing:-.4px }
+@media (max-width:520px) {
+  .source-head div { flex-wrap:wrap }
+  #examples a[data-scene] { font-size:clamp(10px,3vw,12px) }
 }

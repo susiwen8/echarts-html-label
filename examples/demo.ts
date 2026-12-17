@@ -504,9 +504,14 @@ const seriesInfo = {
   pictorialBar: ['象形柱图', '工位使用情况', '已占用工位数'],
 };
 type SeriesType = keyof typeof seriesInfo;
-type ExampleId = ChartType | SeriesType;
-const catalog = {...examples, ...seriesInfo};
+type SceneId = keyof typeof scenes.info;
+type ExampleId = ChartType | SeriesType | SceneId;
+function isScene(id: ExampleId): id is SceneId {
+  return Object.prototype.hasOwnProperty.call(scenes.info, id);
+}
+const catalog = {...examples, ...seriesInfo, ...scenes.info};
 const groups: [string, ExampleId[]][] = [
+  ['精选案例', ['people','stocks','kpi']],
   ['常用图表', ['bar','pie','scatter','funnel','radar','gauge']],
   ['关系与层级', ['graph','tree','sankey','treemap','chord','sunburst']],
   ['空间与分布', ['map','lines','heatmap','calendar']],
@@ -523,6 +528,7 @@ for (const [name, ids] of groups) {
     const link = document.createElement('a');
     link.href = '#' + id;
     link.textContent = catalog[id][0];
+    if (isScene(id)) link.dataset.scene = 'true';
     if (isSeries(id)) link.dataset.series = 'true';
     $('examples').append(link);
   }
@@ -533,13 +539,24 @@ function currentChart(): ExampleId {
   return Object.prototype.hasOwnProperty.call(catalog, id) ? id as ExampleId : 'bar';
 }
 
+let focusedPerson = -1;
+const sceneBatch = {people: 0, stocks: 0, kpi: 0};
+chart.on('click', 'series.graph', p => {
+  if (currentChart() === 'people' && p.dataType === 'node') {
+    focusedPerson = focusedPerson === p.dataIndex ? -1 : p.dataIndex;
+    void update();
+  }
+});
+
 async function renderExample(type: ExampleId, patch: boolean) {
-  if (isSeries(type)) {
+  if (isSeries(type) || isScene(type)) {
     // Release tick observers and pending controller jobs.
     labels?.dispose();
     labels = undefined;
-    const option = seriesExamples.option(type);
-    chart.setOption({...option, animation: false, color: seriesExamples.colors}, {notMerge: true});
+    const option = isScene(type)
+      ? scenes.option(type, chart, html && supported, sceneBatch[type], focusedPerson)
+      : {...seriesExamples.option(type), animation: false, color: seriesExamples.colors};
+    chart.setOption(option, {notMerge: true});
     return EChartsHtmlLabel.whenHtmlLabelsReady(chart);
   }
   const items = makeChannels(type);
@@ -576,8 +593,8 @@ async function update(patch = false) {
   const [,title, unit] = catalog[type];
   const series = isSeries(type);
   $('title').textContent = title;
-  $('unit').textContent = unit + ' · 模拟数据';
-  $('note').textContent = series
+  $('unit').textContent = unit + (type === 'people' ? '' : ' · 模拟数据');
+  $('note').textContent = isScene(type) ? scenes.info[type][3] : series
     ? '标签由系列配置生成。重复渲染可查看位图复用情况。'
     : examples[type][3];
   for (const link of $('examples').querySelectorAll('a')) {
@@ -588,7 +605,15 @@ async function update(patch = false) {
   $('detail').textContent = '点击散点查看渠道数据';
   $('chart').setAttribute('role', 'img');
   $('chart').setAttribute('aria-label', title);
-  button('change').hidden = series;
+  button('change').hidden = series || type === 'people';
+  const container = $('chart');
+  if (isScene(type)) container.dataset.scene = type;
+  else delete container.dataset.scene;
+  container.toggleAttribute('data-narrow', scenes.narrow(container.clientWidth));
+  if (chart.getHeight() !== container.clientHeight || chart.getWidth() !== container.clientWidth) {
+    chart.resize({silent:true});
+    compact = container.clientWidth < 720;
+  }
   button('patch').hidden = type !== 'bar';
   button('patch').disabled = true;
   button('save').disabled = true;
@@ -626,7 +651,12 @@ button('cssMode').onclick = () => { html = true; update(); };
 button('richMode').onclick = () => { html = false; update(); };
 button('again').onclick = () => update();
 button('patch').onclick = () => { changeFirst = !changeFirst; update(true); };
-button('change').onclick = () => { batch = 1 - batch; changeFirst = false; update(); };
+button('change').onclick = () => {
+  const type = currentChart();
+  if (isScene(type)) sceneBatch[type] = 1 - sceneBatch[type];
+  else { batch = 1 - batch; changeFirst = false; }
+  update();
+};
 button('save').onclick = async () => {
   const job = revision;
   if (labels) await labels.whenReady();
@@ -634,15 +664,15 @@ button('save').onclick = async () => {
   if (job !== revision) return;
   const link = document.createElement('a');
   link.download = 'echarts-' + currentChart() + '-' + (html ? 'html' : 'rich') + '-3x.png';
-  link.href = chart.getDataURL({ type: 'png', pixelRatio: 3, backgroundColor: '#fff' });
+  const id = currentChart();
+  const backgroundColor = isScene(id) ? scenes.backgrounds[id] : '#fff';
+  link.href = chart.getDataURL({ type: 'png', pixelRatio: 3, backgroundColor });
   link.click();
 };
 window.addEventListener('hashchange', () => update());
 new ResizeObserver(() => {
   const width = $('chart').clientWidth;
   if (width === chart.getWidth() && $('chart').clientHeight === chart.getHeight()) return;
-  chart.resize();
-  compact = width < 720;
   update();
 }).observe($('chart'));
 Object.assign(window, { initialRender: update() });

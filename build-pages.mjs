@@ -7,6 +7,7 @@ const assets = {
   '../dist/echarts-html-label.global.js': 'echarts-html-label.global.js',
   'icon.svg': 'icon.svg',
   'demo.css': 'demo.css',
+  'scenes.js': 'scenes.js',
   'demo.js': 'demo.js',
   'source-files.js': 'source-files.js',
   'source-viewer.js': 'source-viewer.js'
@@ -19,6 +20,7 @@ for (const [src, dest] of Object.entries(assets)) {
   html = html.replace('"' + src + '"', '"' + dest + '"');
 }
 writeFileSync('_site/index.html', html);
+copyFileSync('examples/scenes.ts', '_site/scenes.ts');
 copyFileSync('examples/demo.ts', '_site/demo.ts');
 let bench = readFileSync('examples/benchmark.html', 'utf8');
 for (const file of ['viewport.global.js','templates.global.js']) {
