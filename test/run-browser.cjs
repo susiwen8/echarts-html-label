@@ -82,10 +82,15 @@ async function checkLab(page, url) {
   await page.goto(url + '#edit');
   await ready();
   assert.equal(await page.locator('#chart input').count(), 4);
-  const editor = page.locator('#chart input').first();
+  const editor = page.locator('#chart input[aria-label^="Q1"]');
+  await page.waitForFunction(() => !document.querySelector('#chart input')?.closest('[inert]'));
   await editor.focus();
-  await page.keyboard.press('ControlOrMeta+a');
+  assert.ok(await editor.evaluate(node => document.activeElement === node), 'focus the live Q1 input');
+  await page.keyboard.press('End');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Backspace');
   await page.keyboard.type('95');
+  assert.equal(await editor.inputValue(), '95', 'keyboard input replaces the previous target');
   await page.keyboard.press('Enter');
   await ready();
   assert.match(await page.locator('#summary').innerText(), /302$/);

@@ -56,7 +56,10 @@
   const quarters = ['Q1', 'Q2', 'Q3', 'Q4'];
   function editor(i: number, previous?: HTMLElement) {
     const input = previous instanceof HTMLInputElement ? previous : el('input', 'lab-input');
-    if (!previous) input.type = 'number';
+    if (!previous) {
+      input.type = 'number';
+      input.onfocus = () => input.select();
+    }
     input.min = '0';
     input.max = '100';
     input.step = '1';
