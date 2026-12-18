@@ -160,6 +160,9 @@ async function checkDemo(browser) {
     await page.locator('#live').click();
     await page.waitForFunction(()=>document.querySelector('#stats').textContent.includes('Live DOM 4'));
     assert.equal(await live.count(),4);
+    await page.locator('#auto').click();
+    await page.waitForFunction(()=>/Live DOM 2\s*·\s*Snapshot 2/.test(document.querySelector('#stats').textContent));
+    assert.equal(await live.count(),2);
     await page.locator('#snapshot').click();
     await page.waitForFunction(()=>document.querySelector('#stats').textContent.includes('Snapshot 4'));
     assert.equal(await live.count(),0);

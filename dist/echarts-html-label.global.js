@@ -1047,6 +1047,7 @@ var EChartsHtmlLabel = (() => {
               }));
               continue;
             }
+            if (previous && output === previous) output = previous.cloneNode(true);
           }
           const key = cacheKey(rule, params, render2);
           if (key !== void 0) {

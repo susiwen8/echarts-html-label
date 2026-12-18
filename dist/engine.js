@@ -213,6 +213,11 @@ export function createEngine(chart, options, mode) {
                             .catch(error => { task.failure = error; }));
                         continue;
                     }
+                    // A formatter may return its previous live node even when auto
+                    // now selects a snapshot. Rasterization needs a detached element.
+                    // Leave the previous frame mounted until commit.
+                    if (previous && output === previous)
+                        output = previous.cloneNode(true);
                 }
                 const key = cacheKey(rule, params, render);
                 if (key !== undefined) {

@@ -203,6 +203,10 @@ export function createEngine(chart:Pick<Chart,'getDom'|'getZr'>, options:Options
               .catch(error=>{task.failure=error;}));
             continue;
           }
+          // A formatter may return its previous live node even when auto
+          // now selects a snapshot. Rasterization needs a detached element.
+          // Leave the previous frame mounted until commit.
+          if (previous && output===previous) output=previous.cloneNode(true) as HTMLElement;
         }
         const key = cacheKey(rule,params,render);
         if (key !== undefined) {
