@@ -348,7 +348,8 @@ var LiveLabels = class {
   async prepare(target, task, layer, batch, timeout, assets) {
     const text = target.text;
     const old = this.entries.get(text);
-    if (old && old.task === task) {
+    if (old && old.task.box === task.box) {
+      old.task = task;
       old.target = target;
       old.batch = batch;
       old.active = false;
@@ -1038,7 +1039,7 @@ function createEngine(chart, options, mode) {
           output = render2(params, previous ?? void 0);
           if (output === null) continue;
           if (policy === "live" || interactive(output)) {
-            const task2 = old && output === previous ? old : createTask(doc, rule, output);
+            const task2 = old && output === previous ? { ...old } : createTask(doc, rule, output);
             persistent.set(target, task2);
             target.source = task2;
             admitted.add(row);

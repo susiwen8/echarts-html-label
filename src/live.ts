@@ -123,7 +123,8 @@ export class LiveLabels {
   async prepare(target:Target,task:Task,layer:Layer,batch:AbortSignal,timeout:number,assets:boolean) {
     const text=target.text!;
     const old=this.entries.get(text);
-    if (old && old.task===task) {
+    if (old && old.task.box===task.box) {
+      old.task=task;
       old.target=target;
       old.batch=batch;
       old.active=false;

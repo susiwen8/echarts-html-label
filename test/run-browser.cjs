@@ -157,6 +157,17 @@ async function checkDemo(browser) {
     await page.waitForFunction(()=>document.querySelector('#events').textContent.endsWith('2')
       && !document.querySelector('#save').disabled);
     assert.ok(await north.evaluate(el=>el===document.activeElement));
+    // Trigger overlapping paints without waiting for a frame in between.
+    await north.evaluate(async el=>{
+      window.retainedControl=el;
+      el.click();
+      for (let i=0;i<10;i++) await Promise.resolve();
+      el.click();
+    });
+    await page.waitForFunction(()=>document.querySelector('#events').textContent.endsWith('4')
+      && !document.querySelector('#save').disabled);
+    assert.ok(await page.evaluate(()=>window.retainedControl===document.activeElement
+      && window.retainedControl.isConnected && document.querySelectorAll('#chart canvas button').length===2));
     await page.locator('#live').click();
     await page.waitForFunction(()=>document.querySelector('#stats').textContent.includes('Live DOM 4'));
     assert.equal(await live.count(),4);

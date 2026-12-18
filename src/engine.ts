@@ -195,7 +195,9 @@ export function createEngine(chart:Pick<Chart,'getDom'|'getZr'>, options:Options
           output = render(params,previous ?? undefined);
           if (output === null) continue;
           if (policy==='live' || interactive(output)) {
-            const task = old && output===previous ? old : createTask(doc,rule,output);
+            // Share the mounted box, never pending failure or tile writes.
+            // A cancelled paint can reject after its successor has started.
+            const task = old && output===previous ? {...old} : createTask(doc,rule,output);
             persistent.set(target,task);
             target.source = task;
             admitted.add(row);
