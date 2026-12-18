@@ -1,3 +1,4 @@
+import { interactive } from './live.js';
 import { context, createTask, Limit, positive, rasterize, reason } from './bitmap.js';
 export function tileFor(target) {
     const source = target.source;
@@ -37,6 +38,7 @@ function fontRevision(fonts) {
     return revision.value;
 }
 export function createEngine(chart, options, mode) {
+    const maxLive = positive(options.maxLiveLabels ?? 64, 'maxLiveLabels', true);
     const max = positive(options.maxLabels ?? 5000, 'maxLabels', true);
     const entries = positive(options.maxCacheEntries ?? 512, 'maxCacheEntries', true);
     const budget = positive(options.maxBytes ?? 32 * 1024 * 1024, 'maxBytes');
@@ -104,7 +106,7 @@ export function createEngine(chart, options, mode) {
             renderIds.set(render, ++nextId);
         return fingerprint([...prefix, 'auto', renderIds.get(render), params]);
     }
-    async function render(collect, signal, reserved = { rows: 0, bytes: 0, rendered: 0 }, defer = mode === 'declarative') {
+    async function render(collect, signal, reserved = { rows: 0, bytes: 0, rendered: 0 }, defer = mode === 'declarative', liveManager) {
         const issues = [];
         function fail(p, error) {
             const { target, componentIndex, seriesIndex, dataIndex, state } = p;
@@ -161,6 +163,8 @@ export function createEngine(chart, options, mode) {
         }
         if (sort)
             targets.sort((a, b) => ranks.get(b.base ?? b) - ranks.get(a.base ?? a));
+        const persistent = new Map();
+        const mounts = [];
         const queued = new Map();
         const pending = [];
         const order = new Set();
@@ -177,6 +181,39 @@ export function createEngine(chart, options, mode) {
                 if (admitted.size + reserved.rows >= max && !admitted.has(row))
                     throw new Limit('maxLabels');
                 const render = params.state === 'normal' ? rule.render : rule.states[params.state];
+                const policy = rule.htmlMode ?? options.htmlMode ?? 'snapshot';
+                if (!['snapshot', 'live', 'auto'].includes(policy))
+                    throw new TypeError('Invalid htmlMode');
+                // State-specific overrides are snapshots. The normal surface remains mounted,
+                // but has no hit region while another state supplies the visible image.
+                const eligible = policy !== 'snapshot' && params.state === 'normal' && !!liveManager;
+                if (eligible && policy === 'live' && persistent.size >= maxLive)
+                    throw new Limit('maxLiveLabels');
+                const manager = eligible && persistent.size < maxLive ? liveManager() : undefined;
+                const layer = manager?.layer(target);
+                if (rule.width !== undefined)
+                    positive(rule.width, 'width');
+                if (rule.height !== undefined)
+                    positive(rule.height, 'height');
+                let output;
+                if (eligible && policy === 'live' && !layer)
+                    throw new Error('Live canvas geometry unavailable');
+                if (layer && manager) {
+                    const old = manager.previous(target, layer);
+                    const previous = old?.box.firstElementChild;
+                    output = render(params, previous ?? undefined);
+                    if (output === null)
+                        continue;
+                    if (policy === 'live' || interactive(output)) {
+                        const task = old && output === previous ? old : createTask(doc, rule, output);
+                        persistent.set(target, task);
+                        target.source = task;
+                        admitted.add(row);
+                        mounts.push(manager.prepare(target, task, layer, signal, timeout, options.waitForAssets !== false)
+                            .catch(error => { task.failure = error; }));
+                        continue;
+                    }
+                }
                 const key = cacheKey(rule, params, render);
                 if (key !== undefined) {
                     const hit = lru.get(key);
@@ -196,11 +233,7 @@ export function createEngine(chart, options, mode) {
                 }
                 if (pending.length + reserved.rendered >= unique)
                     throw new Limit('maxUniqueLabels');
-                if (rule.width !== undefined)
-                    positive(rule.width, 'width');
-                if (rule.height !== undefined)
-                    positive(rule.height, 'height');
-                const content = render(params);
+                const content = output ?? render(params);
                 if (content === null)
                     continue;
                 const task = createTask(doc, rule, content, key);
@@ -217,11 +250,30 @@ export function createEngine(chart, options, mode) {
         }
         if (atomic && issues.length)
             return native(issues[0].reason);
+        let available = budget - reserved.bytes;
+        if (mounts.length) {
+            await Promise.all(mounts);
+            const draws = [];
+            for (const [target, task] of persistent) {
+                if (signal.aborted || task.failure)
+                    continue;
+                try {
+                    const { ready, bytes } = liveManager().draw(target, task, ratio, available, signal, timeout);
+                    available -= bytes;
+                    draws.push(ready.catch(error => { task.failure = error; task.tile = undefined; }));
+                }
+                catch (error) {
+                    task.failure = error;
+                    task.tile = undefined;
+                }
+            }
+            await Promise.all(draws);
+        }
         if (!signal.aborted && pending.length) {
-            await rasterize(doc, support, pending, order, rejected, ratio, budget - reserved.bytes, timeout, options.waitForAssets !== false, signal);
+            await rasterize(doc, support, pending, order, rejected, ratio, available, timeout, options.waitForAssets !== false, signal);
         }
         if (!pending.length) {
-            let remaining = budget - reserved.bytes;
+            let remaining = available;
             for (const tile of order)
                 if ('image' in tile) {
                     if (tile.bytes > remaining)
@@ -253,7 +305,9 @@ export function createEngine(chart, options, mode) {
                 if (task.key !== undefined)
                     cache(task.key, task.tile);
             }
-        const result = { mode: 'html', rendered, reused: count - rendered };
+        const live = [...persistent.values()].filter(task => task.tile && !task.failure).length;
+        rendered += live;
+        const result = { mode: 'html', rendered, reused: count - rendered, ...(live ? { live } : {}) };
         if (issues.length)
             result.issues = issues;
         return { targets, result };

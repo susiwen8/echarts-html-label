@@ -1,3 +1,4 @@
+import { LiveLabels } from './live.js';
 import { layoutSnapshots } from './layout.js';
 import { hosts, edgeHosts, componentHosts, paramsFor } from './hosts.js';
 import { createEngine, tileFor, tokenStyle } from './engine.js';
@@ -21,7 +22,7 @@ function optedIn(series) {
         || (series.subType === 'treemap' && enabled(o.upperLabel)));
 }
 function slot(rule) {
-    return { renderMode: 'html', htmlFormatter: rule.render, htmlWidth: rule.width, htmlHeight: rule.height,
+    return { renderMode: 'html', htmlMode: rule.htmlMode, htmlFormatter: rule.render, htmlWidth: rule.width, htmlHeight: rule.height,
         htmlCache: rule.cache, htmlKey: rule.key, htmlVersion: rule.version, htmlPlaceholder: rule.placeholder,
         htmlVisible: rule.visible, htmlFilter: rule.filter, htmlPriority: rule.priority, htmlLayout: rule.htmlLayout };
 }
@@ -29,12 +30,12 @@ function addItem(items, targets, text, current, params, label, override, host) {
     const item = { text, host, current, targets: {}, nativeStates: new Set(), placeholder: label.htmlPlaceholder };
     const add = (state, config, render) => {
         const rule = {
-            render, states: state === 'normal' ? undefined : { [state]: render },
+            render, htmlMode: config.htmlMode, states: state === 'normal' ? undefined : { [state]: render },
             width: config.htmlWidth, height: config.htmlHeight, filter: config.htmlFilter,
             visible: config.htmlVisible, priority: config.htmlPriority ?? config.htmlLayout?.priority, htmlLayout: config.htmlLayout,
             cache: config.htmlCache, key: config.htmlKey, version: config.htmlVersion
         };
-        const target = { params: state === 'normal' ? params : { ...params, state }, rule, base: item.targets.normal };
+        const target = { text, params: state === 'normal' ? params : { ...params, state }, rule, base: item.targets.normal };
         item.targets[state] = target;
         targets.push(target);
     };
@@ -144,6 +145,7 @@ function patch(item, tiles, hidden = false) {
 const controllers = new WeakMap();
 const sessions = new WeakMap();
 function stop(session) {
+    session.live?.pause();
     session.controller?.abort();
     session.controller = undefined;
     for (const undo of session.undo.splice(0).reverse())
@@ -169,13 +171,15 @@ function update(model, api) {
             series.push(s);
     });
     if ((!series.length && !components.length) || api.isSSR?.()) {
+        session?.live?.clear();
         sessions.delete(zr);
         return;
     }
     const signature = binding ? 'controller' : JSON.stringify([options.pixelRatio, options.maxLabels,
         options.maxUniqueLabels, options.maxCacheEntries, options.maxBytes, options.timeoutMs, options.waitForAssets,
-        options.overflowStrategy]);
+        options.overflowStrategy, options.htmlMode, options.maxLiveLabels]);
     if (!session || session.signature !== signature || (binding && binding.engine !== session.engine)) {
+        session?.live?.clear();
         try {
             session = { signature, engine: binding?.engine ?? createEngine(api, options, 'declarative'), previous: new WeakMap(), undo: [] };
         }
@@ -242,12 +246,13 @@ function update(model, api) {
                 }
             }
             return targets;
-        }, job.signal, undefined, true);
+        }, job.signal, undefined, true, () => owner.live ?? (owner.live = new LiveLabels(api)));
         if (stale())
             return cancelled();
         const hadPlaceholder = placeholders.length > 0;
         restore();
         if (batch.result.mode !== 'html') {
+            owner.live?.clear();
             owner.previous = new WeakMap();
             if (hadPlaceholder)
                 zr.refreshImmediately();
@@ -278,14 +283,17 @@ function update(model, api) {
         if (entries.some(e => e.options?.avoidOverlap || e.options?.diagnostics)) {
             batch.result.layout = layoutSnapshots(entries, api, owner.undo, stale);
         }
-        if (!stale())
+        if (!stale()) {
             zr.refreshImmediately();
+            owner.live?.commit(job.signal);
+        }
         return stale() ? cancelled() : batch.result;
     })().catch((error) => {
         if (stale())
             return cancelled();
         for (const undo of owner.undo.splice(0).reverse())
             undo();
+        owner.live?.clear();
         return native('error', error);
     }).finally(() => {
         clearInterval(watchdog);
@@ -316,6 +324,7 @@ export function layoutController(chart, engine) {
         const session = sessions.get(bound);
         if (session)
             stop(session);
+        session?.live?.clear();
         sessions.delete(bound);
         controllers.delete(bound);
         bound = undefined;

@@ -44,12 +44,16 @@
   }
 
   function showChart() {
-    if (file === 'demo.css') {
+    if (file === 'demo.css' && !document.body.classList.contains('mode-demo')) {
       const markers = { avoidance: '.station-tile {', people: '.cast-card {', stocks: '.stock-tile {', kpi: '.metric-card {',
         graph: '.ehl-person {', calendar: '.ehl-day {',
         components: '.component-label {', interactive: '.channel-tile {' };
       const marker = markers[location.hash.slice(1)];
       locate(marker || (isSeries() ? '.ehl-tag {' : '.tile {'));
+      return;
+    }
+    if (document.body.classList.contains('mode-demo')) {
+      locate(file==='demo.css' ? '.counter {' : 'function control(');
       return;
     }
     if (!chartButton) {
@@ -67,7 +71,7 @@
   }
 
   function showFile(name) {
-    if (/^(demo|scenes|avoidance)\./.test(name)) {
+    if (document.getElementById('examples') && /^(demo|scenes|avoidance)\./.test(name)) {
       const base = sourceBase();
       for (const button of files) {
         if (button.dataset.file !== 'demo.css') {

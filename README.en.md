@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English** · [Examples](https://susiwen8.github.io/echarts-html-label/en/) · [Frameworks](https://susiwen8.github.io/echarts-html-label/en/frameworks.html) · [Templates and benchmarks](https://susiwen8.github.io/echarts-html-label/en/benchmark.html)
 
-Use CSS to lay out series and component labels on Apache ECharts 6 canvas charts. The extension paints HTML snapshots into the chart and keeps the native labels when HTML-in-Canvas is unavailable. The snapshots are bitmaps. Buttons and links inside them cannot receive focus or clicks.
+Use CSS to lay out series and component labels on Apache ECharts 6 canvas charts. The extension paints HTML snapshots into the chart and keeps the native labels when HTML-in-Canvas is unavailable. Snapshots are the default. Choose live or auto for interactive controls.
 
 This standalone TypeScript package ships ESM, CommonJS, browser globals and type declarations. The core needs only ECharts at runtime. Version 0.1.0 is a preview available from GitHub. It has not been published to npm.
 
@@ -31,6 +31,30 @@ Alternatively, run `npm install` and `npm pack` in the checkout. Copy the tarbal
 ```sh
 npm install echarts@6 ./echarts-html-label-0.1.0.tgz
 ```
+
+## Snapshot, live and automatic labels
+
+[Compare modes](https://susiwen8.github.io/echarts-html-label/en/modes.html#auto) with the same four labels. Set `htmlMode` on a label, an imperative rule, top-level `htmlLabels` or the options passed to `createHtmlLabels`. A label or rule takes precedence.
+
+- `snapshot` (default) keeps the existing bitmap pipeline. No label DOM survives capture.
+- `live` retains a drawable child canvas and its DOM in the chart layer. The same surface supplies the ZRender image, including PNG exports. Browser paint events update it. Use stable renderers and return the optional previous element to preserve focus on the same text host and row. Framework adapters mount until replacement or disposal. A new component render can reset its state.
+- `auto` retains form controls, links, focusable or editable elements, button roles, framework adapters and nodes marked `data-ehl-live`. Other labels use snapshots. Detection runs the formatter to inspect its output. This policy is specific to this extension.
+
+```ts
+const label = htmlLabel({
+  position: 'top',
+  htmlMode: 'auto',
+  formatter: '{c}',
+  htmlFormatter(p, previous) {
+    const button = previous ?? document.createElement('button');
+    button.textContent = String(p.value);
+    button.onclick = () => console.log(p.dataIndex);
+    return button;
+  }
+});
+```
+
+Register `echarts.use(install)` before initialization. Live and auto use post-layout text hosts and need native label visibility. `maxLiveLabels` defaults to 64 per chart. Auto uses snapshots above this cap or without geometry support. Explicit live overflow or unavailable geometry keeps native text. Without HTML-in-Canvas the usual native fallback applies. Live surfaces use the batch byte budget, stay out of the bitmap LRU and count toward `result.live`. Reserve enough space for dynamic content. Submit again when intrinsic size changes. State-specific overrides and the large-scatter viewport atlas remain snapshots. Await label readiness before export.
 
 ## Declarative labels
 
@@ -401,7 +425,7 @@ const png = chart.getDataURL({ pixelRatio: 2 });
 
 ## Migrating from DOM Overlay
 
-All HTML labels are snapshots. Remove `interactive`, `observeSize`, `layout` and `anchor` from rules and drop imports of `LayoutOptions` and `ImageOptions`. Legacy JavaScript fields are ignored. Resubmit the option when content or size changes.
+Legacy overlay options have been removed. Choose live for in-canvas controls. Remove `interactive`, `observeSize`, `layout` and `anchor` from rules and drop imports of `LayoutOptions` and `ImageOptions`. Legacy JavaScript fields are ignored. Resubmit the option when content or size changes.
 
 - The [interactive example](https://susiwen8.github.io/echarts-html-label/en/#interactive) uses `chart.on('click', 'series.scatter', handler)` for point selection and `series.labelLayout.hideOverlap` for overlaps. Drag the slider to see ticks and labels change.
 - Both controller-level `getDataURL()` methods were removed. Await `labels.whenReady()` or `view.whenReady()`, then call `chart.getDataURL({pixelRatio: 3})`. Declarative charts use `await whenHtmlLabelsReady(chart)`.

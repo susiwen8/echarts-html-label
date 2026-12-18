@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>实时标签与快照 · ECharts HTML Label</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="demo.css">
+  <script defer src="language.js"></script>
+  <script defer src="../node_modules/echarts/dist/echarts.min.js"></script>
+  <script defer src="../dist/echarts-html-label.global.js"></script>
+  <script defer src="modes.js"></script>
+  <script defer src="source-files.js"></script>
+  <script defer src="source-viewer.js"></script>
+</head>
+<body class="mode-demo">
+<header><div class="wrap row">
+  <a class="brand" href="index.html"><img src="icon.svg" width="34" height="34" alt="">ECharts HTML Label</a>
+  <nav><a href="index.html">返回图表示例</a></nav>
+</div></header>
+<main class="wrap">
+  <div class="intro row">
+    <div><h1>实时标签与快照</h1><p>点击带加号的标签，对比三种模式的交互和 DOM 数量。</p></div>
+    <button class="primary" id="save" disabled>导出 PNG <small>3×</small></button>
+  </div>
+  <section>
+    <div class="toolbar row">
+      <div class="modes" role="group" aria-label="渲染方式">
+        <button id="auto">Auto</button><button id="live">Live</button><button id="snapshot">Snapshot</button>
+      </div>
+      <span id="events" role="status">DOM click × 0</span>
+    </div>
+    <div id="chart" role="group"></div>
+    <div class="metrics row"><span id="stats" role="status"></span></div>
+  </section>
+  <div class="notes row"><p id="notice" role="status"></p>
+    <button id="toggleSource" aria-controls="sourcePanel" aria-expanded="false"><span>查看示例源码</span></button>
+  </div>
+  <section id="sourcePanel" aria-label="示例源码" hidden>
+    <div class="row source-head">
+      <div><button data-file="modes.ts" aria-pressed="true">modes.ts</button>
+        <button data-file="modes.js">modes.js</button><button data-file="demo.css">demo.css</button></div>
+      <button id="copySource"><span role="status">复制源码</span></button>
+    </div>
+    <pre tabindex="0" aria-label="源码内容"><code id="sourceCode"></code></pre>
+  </section>
+</main>
+</body>
+</html>

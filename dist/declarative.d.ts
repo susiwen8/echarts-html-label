@@ -3,6 +3,7 @@ import { type Style } from './hosts.js';
 import type { Chart, Options, UpdateOptions, LabelRenderer, LabelRule, LabelState, Result } from './index.js';
 import { createEngine } from './engine.js';
 export interface HtmlLabelFields {
+    htmlMode?: LabelRule['htmlMode'];
     renderMode?: 'html' | 'native';
     htmlFormatter?: LabelRenderer;
     htmlFilter?: LabelRule['filter'];

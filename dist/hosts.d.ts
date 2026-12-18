@@ -14,6 +14,10 @@ interface Geometry {
     markRedraw?(): void;
 }
 export interface Text extends Geometry {
+    zlevel?: number;
+    childrenRef?(): Array<Geometry & {
+        style?: Style;
+    }>;
     currentStates?: string[];
     clearStates(noAnimation: boolean): void;
     useStates(states: string[], noAnimation: boolean): void;

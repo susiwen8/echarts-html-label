@@ -32,7 +32,7 @@ export function context(doc: Document) {
   const ctx = canvas.getContext('2d') as DrawContext | null;
   if (ctx && typeof ctx.drawElementImage === 'function') return { canvas, ctx };
 }
-function paint(canvas: HTMLCanvasElement, signal: AbortSignal, ms: number, draw: () => void) {
+export function paint(canvas: HTMLCanvasElement, signal: AbortSignal, ms: number, draw: () => void) {
   return new Promise<void>((resolve,reject) => {
     const cleanup = () => {
       clearTimeout(timer);
@@ -64,7 +64,7 @@ export function reason(error: unknown): LabelIssue['reason'] {
 }
 
 // One abort listener and timer per batch, even when there are hundreds of images.
-async function waitForAssets(doc: Document, tasks: Task[], signal: AbortSignal, ms: number) {
+export async function waitForAssets(doc: Document, tasks: Task[], signal: AbortSignal, ms: number) {
   const waiting = new Set<Task>();
   const promises: Promise<void>[] = [];
   for (const task of tasks) {
@@ -128,7 +128,7 @@ export function createTask(doc: Document, rule: Pick<LabelRule, "width"|"height"
 
 // Group only cache misses. Mount after the drawable boxes enter the document,
 // before starting font/image waits or taking layout measurements.
-async function mountComponents(tasks:Task[], mounted:Mounted[], signal:AbortSignal, timeout:number) {
+export async function mountComponents(tasks:Task[], mounted:Mounted[], signal:AbortSignal, timeout:number) {
   const groups = new Map<MountBatch,Task[]>();
   for (const task of tasks) {
     const mount = task.component?.mountBatch;

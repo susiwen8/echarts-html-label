@@ -28,6 +28,30 @@ npm install echarts@6 github:susiwen8/echarts-html-label
 npm install echarts@6 ./echarts-html-label-0.1.0.tgz
 ```
 
+## 快照、实时和自动模式
+
+[三种模式对比](https://susiwen8.github.io/echarts-html-label/modes.html#auto) 使用相同的四个标签。可在单个标签、命令式规则、顶层 `htmlLabels` 或 `createHtmlLabels` 的选项中设置 `htmlMode`。局部配置优先。
+
+- `snapshot` 为默认值，生成位图后移除临时 DOM。
+- `live` 在图表 Canvas 内保留可绘制的子 Canvas 与真实 DOM。子 Canvas 同时作为 ZRender 图片参与绘制和 PNG 导出。浏览器 paint 事件驱动更新。保持渲染函数引用稳定，并返回可选的上一次元素，可在同一文字图元、同一行更新时保留焦点。框架组件会一直挂载到替换或销毁，重新渲染组件可能重置内部状态。
+- `auto` 保留表单控件、链接、可聚焦或可编辑元素、按钮角色、框架组件及带 `data-ehl-live` 标记的元素。其他标签使用快照。判断时会调用渲染函数检查输出。这是扩展自己的选择策略。
+
+```ts
+const label = htmlLabel({
+  position: 'top',
+  htmlMode: 'auto',
+  formatter: '{c}',
+  htmlFormatter(p, previous) {
+    const button = previous ?? document.createElement('button');
+    button.textContent = String(p.value);
+    button.onclick = () => console.log(p.dataIndex);
+    return button;
+  }
+});
+```
+
+初始化前注册 `echarts.use(install)`。实时和自动模式依赖布局后可见的原生文字图元。每张图的 `maxLiveLabels` 默认为 64。超过上限或缺少几何同步能力时，自动模式使用快照，显式实时模式保留原生文字。浏览器不支持 HTML-in-Canvas 时仍回退到原生标签。实时标签占用本批字节预算，不进入位图 LRU，数量见 `result.live`。动态内容请预留尺寸，固有尺寸变化后需重新提交。单独设置的高亮等状态和大规模散点视口图集仍采用快照。导出前请等待标签就绪。
+
 ## 声明式标签
 
 [在线切换 Vue、React、Svelte 和两种接入方式](https://susiwen8.github.io/echarts-html-label/frameworks.html)。页面默认使用声明式 API，展开「查看示例源码」后选择 `main.ts` 可直接定位到配置。
@@ -399,7 +423,7 @@ const png = chart.getDataURL({ pixelRatio: 2 });
 
 ## 从旧版 DOM Overlay 迁移
 
-所有 HTML 标签都绘制为快照。请删除规则中的 `interactive`、`observeSize`、`layout` 和 `anchor`，以及对 `LayoutOptions` 和 `ImageOptions` 的类型导入。旧 JavaScript 配置中的这些字段会被忽略。标签内的按钮和链接不接收事件，内容或尺寸发生变化时请重新提交配置。
+旧版覆盖层选项已移除。需要画布内原生控件时使用 live 模式。请删除规则中的 `interactive`、`observeSize`、`layout` 和 `anchor`，以及对 `LayoutOptions` 和 `ImageOptions` 的类型导入。旧 JavaScript 配置中的这些字段会被忽略。标签内的按钮和链接不接收事件，内容或尺寸发生变化时请重新提交配置。
 
 - [交互图](https://susiwen8.github.io/echarts-html-label/#interactive) 使用 `chart.on('click', 'series.scatter', handler)` 处理散点点击，使用 `series.labelLayout.hideOverlap` 隐藏重叠标签。拖动滑块可观察刻度和标签变化。
 - 两个控制器的 `getDataURL()` 已移除。先等待 `labels.whenReady()` 或 `view.whenReady()`，然后调用 `chart.getDataURL({ pixelRatio: 3 })`。声明式 API 仍使用 `await whenHtmlLabelsReady(chart)`。

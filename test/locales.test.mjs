@@ -7,7 +7,7 @@ const read = file => readFileSync(new URL('../' + file, import.meta.url), 'utf8'
 
 test('language links preserve the current page, query and selected chart or framework', () => {
   for (const [lang, dir, prefix] of [['zh-CN', '', 'en/'], ['en', 'en/', '../']]) {
-    for (const page of ['', 'index.html', 'frameworks.html', 'benchmark.html']) {
+    for (const page of ['', 'index.html', 'modes.html', 'frameworks.html', 'benchmark.html']) {
       const file = page || 'index.html';
       const html = read('examples/' + dir + file);
       assert.ok(html.includes('lang="' + lang + '"'));

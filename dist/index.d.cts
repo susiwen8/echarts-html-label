@@ -56,8 +56,10 @@ export interface LabelParams {
     readonly encoded: Readonly<Record<string, readonly unknown[]>>;
 }
 export type LabelContent = HTMLElement | string | LabelComponent | null;
-export type LabelRenderer = (params: LabelParams) => LabelContent;
+export type HtmlMode = 'snapshot' | 'live' | 'auto';
+export type LabelRenderer = (params: LabelParams, previous?: HTMLElement) => LabelContent;
 export interface LabelRule {
+    htmlMode?: HtmlMode;
     target?: LabelTarget;
     /** Select a specific series label host after layout. */
     labelRole?: LabelParams['labelRole'];
@@ -83,6 +85,8 @@ export interface LabelRule {
     priority?(params: LabelParams): number;
 }
 export interface Options {
+    htmlMode?: HtmlMode;
+    maxLiveLabels?: number;
     /** Use ECharts' resolved data and native text hosts even for simple series. */
     afterLayout?: boolean;
     pixelRatio?: number;
@@ -106,6 +110,8 @@ export interface LabelIssue {
 }
 export interface Result {
     mode: 'html' | 'native' | 'cancelled';
+    /** Number of persistent normal-state HTML labels. */
+    live?: number;
     rendered: number;
     reused: number;
     reason?: 'disabled' | 'unsupported' | 'limit' | 'empty' | 'timeout' | 'error';

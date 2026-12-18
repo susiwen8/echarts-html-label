@@ -19,7 +19,10 @@ function active() {
   return name === 'svelte' || name === 'react' ? name : 'vue';
 }
 
+const mode = el('htmlMode') as HTMLSelectElement;
+mode.onchange=()=>void update();
 async function update() {
+  const htmlMode = mode.value as import('echarts-html-label').HtmlMode;
   const job = ++revision;
   const framework = active();
   const color = colors[framework];
@@ -37,7 +40,7 @@ async function update() {
       itemStyle:{color, borderRadius:5},
       label: declarative ? htmlLabel({
         ...native,
-        htmlFormatter: renderers[framework],
+        htmlMode, htmlFormatter: renderers[framework],
         htmlCache: 'auto',
         htmlPlaceholder: 'hidden'
       }) : native
@@ -56,13 +59,13 @@ async function update() {
     result = await whenHtmlLabelsReady(chart);
   } else {
     result = await labels.setOption(option, {
-      render: renderers[framework], cache:'auto'
+      htmlMode, render: renderers[framework], cache:'auto'
     }, {notMerge:true});
   }
   if (job !== revision) return;
   el('status').dataset.mode = result.mode;
   el('status').textContent = result.mode === 'html' ? 'HTML-in-Canvas' : '原生标签';
-  el('stats').textContent = '新绘制 '+result.rendered+' · 复用 '+result.reused
+  el('stats').textContent = (result.live ? 'Live DOM '+result.live+' · ' : '')+'新绘制 '+result.rendered+' · 复用 '+result.reused
     +' · '+(performance.now()-start).toFixed(1)+' ms';
   el('notice').textContent = !supported ? '此浏览器不支持 HTML-in-Canvas，图表保留原生数值标签，组件未挂载。'
     : result.issues?.length ? '有 '+result.issues.length+' 个标签生成失败，已保留原生标签。' : '';

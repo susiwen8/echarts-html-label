@@ -451,3 +451,18 @@ header nav .language { color:var(--accent); border:1px solid #d9deeb; border-rad
   :lang(en) .metric-card { font-size:11px }
   :lang(en) .metrics button { padding-inline:8px }
 }
+
+.mode-demo .toolbar { flex-wrap:wrap; padding-block:12px }
+.mode-demo #chart { height:clamp(320px,48vh,460px) }
+.mode-demo .intro { flex-wrap:wrap }
+.counter {
+  display:flex; align-items:center; justify-content:center; width:62px; height:34px;
+  font:650 15px system-ui; border:0; border-radius:9px; color:#434268; background:#efeff7
+}
+button.counter { color:white; background:#087b69; cursor:pointer }
+button.counter:hover { background:#075747 }
+button.counter:focus-visible { outline:3px solid #ffdb78; outline-offset:-4px }
+@media(max-width:430px) {
+  header nav { justify-content:flex-start; gap:6px 12px }
+  header nav .language { margin-left:auto }
+}

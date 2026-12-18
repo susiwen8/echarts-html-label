@@ -16,7 +16,7 @@ export function context(doc) {
     if (ctx && typeof ctx.drawElementImage === 'function')
         return { canvas, ctx };
 }
-function paint(canvas, signal, ms, draw) {
+export function paint(canvas, signal, ms, draw) {
     return new Promise((resolve, reject) => {
         const cleanup = () => {
             clearTimeout(timer);
@@ -57,7 +57,7 @@ export function reason(error) {
     return error instanceof Limit ? 'limit' : error instanceof Timeout ? 'timeout' : 'error';
 }
 // One abort listener and timer per batch, even when there are hundreds of images.
-async function waitForAssets(doc, tasks, signal, ms) {
+export async function waitForAssets(doc, tasks, signal, ms) {
     const waiting = new Set();
     const promises = [];
     for (const task of tasks) {
@@ -132,7 +132,7 @@ export function createTask(doc, rule, content, key, pooled) {
 }
 // Group only cache misses. Mount after the drawable boxes enter the document,
 // before starting font/image waits or taking layout measurements.
-async function mountComponents(tasks, mounted, signal, timeout) {
+export async function mountComponents(tasks, mounted, signal, timeout) {
     const groups = new Map();
     for (const task of tasks) {
         const mount = task.component?.mountBatch;

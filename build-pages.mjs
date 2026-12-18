@@ -14,7 +14,7 @@ for (const locale of ['', 'en/']) {
   const src = 'examples/' + locale;
   const dest = '_site/' + locale;
   mkdirSync(dest, {recursive:true});
-  const pages = ['index.html','benchmark.html','frameworks.html','series.html'];
+  const pages = ['modes.html','index.html','benchmark.html','frameworks.html','series.html'];
   for (const name of pages) {
     const html = readFileSync(src + name, 'utf8');
     const root = locale ? '../' : '';
@@ -23,7 +23,7 @@ for (const locale of ['', 'en/']) {
     writeFileSync(dest + name, page);
   }
   for (const file of ['demo.css', 'source-files.js', 'source-viewer.js', 'frameworks.js', 'framework-sources.js',
-    'demo.ts', 'demo.js', 'scenes.ts', 'scenes.js', 'avoidance.ts', 'avoidance.js', 'benchmark.ts', 'benchmark.js']) {
+    'modes.js', 'modes.ts', 'demo.ts', 'demo.js', 'scenes.ts', 'scenes.js', 'avoidance.ts', 'avoidance.js', 'benchmark.ts', 'benchmark.js']) {
     copyFileSync(src + file, dest + file);
   }
   for (const name of pages) {

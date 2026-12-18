@@ -1,3 +1,4 @@
+import { LiveLabels } from './live.js';
 import type { EChartsOption } from 'echarts';
 import { layoutSnapshots, type LayoutEntry } from './layout.js';
 import { hosts, edgeHosts, type Host, componentHosts, paramsFor, type Api, type Global, type Model, type Style, type Text } from './hosts.js';
@@ -6,6 +7,7 @@ import type { Tile } from './bitmap.js';
 import { createEngine, tileFor, tokenStyle, type Target } from './engine.js';
 
 export interface HtmlLabelFields {
+  htmlMode?: LabelRule['htmlMode'];
   renderMode?: 'html' | 'native';
   htmlFormatter?: LabelRenderer;
   htmlFilter?: LabelRule['filter'];
@@ -75,7 +77,7 @@ function optedIn(series:Model) {
 }
 
 function slot(rule:LabelRule):Label {
-  return {renderMode:'html',htmlFormatter:rule.render,htmlWidth:rule.width,htmlHeight:rule.height,
+  return {renderMode:'html',htmlMode:rule.htmlMode,htmlFormatter:rule.render,htmlWidth:rule.width,htmlHeight:rule.height,
     htmlCache:rule.cache,htmlKey:rule.key,htmlVersion:rule.version,htmlPlaceholder:rule.placeholder,
     htmlVisible:rule.visible,htmlFilter:rule.filter,htmlPriority:rule.priority,htmlLayout:rule.htmlLayout};
 }
@@ -85,12 +87,12 @@ function addItem(items:Item[],targets:Target[],text:Text,current:()=>boolean,par
   const item:Item = {text,host,current,targets:{},nativeStates:new Set(),placeholder:label.htmlPlaceholder};
   const add = (state:LabelState, config:Label, render:LabelRenderer) => {
     const rule:LabelRule = {
-      render,states:state==='normal' ? undefined : {[state]:render},
+      render,htmlMode:config.htmlMode,states:state==='normal' ? undefined : {[state]:render},
       width:config.htmlWidth,height:config.htmlHeight,filter:config.htmlFilter,
       visible:config.htmlVisible,priority:config.htmlPriority ?? config.htmlLayout?.priority,htmlLayout:config.htmlLayout,
       cache:config.htmlCache,key:config.htmlKey,version:config.htmlVersion
     };
-    const target:Target = {params:state==='normal' ? params : {...params,state},rule,base:item.targets.normal};
+    const target:Target = {text,params:state==='normal' ? params : {...params,state},rule,base:item.targets.normal};
     item.targets[state] = target;
     targets.push(target);
   };
@@ -187,6 +189,7 @@ type Engine = ReturnType<typeof createEngine>;
 interface Binding {rules:LabelRule[];engine:Engine}
 const controllers = new WeakMap<object,Binding>();
 interface Session {
+  live?:LiveLabels;
   signature:string;
   engine:ReturnType<typeof createEngine>;
   previous:WeakMap<Text,{tile:Tile;render:LabelRenderer;seriesId?:string}>;
@@ -196,6 +199,7 @@ interface Session {
 }
 const sessions = new WeakMap<object,Session>();
 function stop(session:Session) {
+  session.live?.pause();
   session.controller?.abort();
   session.controller = undefined;
   for (const undo of session.undo.splice(0).reverse()) undo();
@@ -220,13 +224,15 @@ function update(model:Global,api:Api) {
       (rule.target ?? 'series')==='series' && (rule.seriesIndex ?? 0)===(s.seriesIndex ?? 0)))) series.push(s);
   });
   if ((!series.length && !components.length) || api.isSSR?.()) {
+    session?.live?.clear();
     sessions.delete(zr);
     return;
   }
   const signature = binding ? 'controller' : JSON.stringify([options.pixelRatio,options.maxLabels,
     options.maxUniqueLabels,options.maxCacheEntries,options.maxBytes,options.timeoutMs,options.waitForAssets,
-    options.overflowStrategy]);
+    options.overflowStrategy,options.htmlMode,options.maxLiveLabels]);
   if (!session || session.signature!==signature || (binding && binding.engine!==session.engine)) {
+    session?.live?.clear();
     try {
       session = {signature,engine:binding?.engine ?? createEngine(api,options,'declarative'),previous:new WeakMap(),undo:[]};
     } catch (error) {
@@ -285,11 +291,12 @@ function update(model:Global,api:Api) {
         }
       }
       return targets;
-    },job.signal,undefined,true);
+    },job.signal,undefined,true,()=>owner.live ??= new LiveLabels(api));
     if (stale()) return cancelled();
     const hadPlaceholder = placeholders.length>0;
     restore();
     if (batch.result.mode!=='html') {
+      owner.live?.clear();
       owner.previous = new WeakMap();
       if (hadPlaceholder) zr.refreshImmediately();
       return batch.result;
@@ -316,11 +323,15 @@ function update(model:Global,api:Api) {
     if (entries.some(e=>e.options?.avoidOverlap || e.options?.diagnostics)) {
       batch.result.layout = layoutSnapshots(entries,api,owner.undo,stale);
     }
-    if (!stale()) zr.refreshImmediately();
+    if (!stale()) {
+      zr.refreshImmediately();
+      owner.live?.commit(job.signal);
+    }
     return stale() ? cancelled() : batch.result;
   })().catch((error):Result=>{
     if (stale()) return cancelled();
     for (const undo of owner.undo.splice(0).reverse()) undo();
+    owner.live?.clear();
     return native('error',error);
   }).finally(()=>{
     clearInterval(watchdog);
@@ -347,6 +358,7 @@ export function layoutController(chart:Chart,engine:Engine) {
     if (controllers.get(bound)?.engine!==engine) { bound=undefined; return; }
     const session = sessions.get(bound);
     if (session) stop(session);
+    session?.live?.clear();
     sessions.delete(bound);
     controllers.delete(bound);
     bound = undefined;

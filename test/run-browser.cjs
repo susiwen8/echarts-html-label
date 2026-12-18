@@ -145,6 +145,27 @@ async function checkDemo(browser) {
     assert.match(await page.locator('#sourceCode .current').textContent(), /htmlFormatter/);
     console.log('PASS framework demo, API switch, single edit and TSX source');
 
+    await page.goto(pathToFileURL(path.join(__dirname,'../examples/en/modes.html')).href+'#auto');
+    const live = page.locator('#chart canvas[data-ehl-live]');
+    const north = page.locator('#chart canvas button').first();
+    await page.waitForFunction(()=>document.querySelector('#stats').textContent.includes('Live DOM 2'));
+    assert.equal(await live.count(),2);
+    await north.click();
+    await page.waitForFunction(()=>document.querySelector('#events').textContent.endsWith('1'));
+    await north.focus();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(()=>document.querySelector('#events').textContent.endsWith('2')
+      && !document.querySelector('#save').disabled);
+    assert.ok(await north.evaluate(el=>el===document.activeElement));
+    await page.locator('#live').click();
+    await page.waitForFunction(()=>document.querySelector('#stats').textContent.includes('Live DOM 4'));
+    assert.equal(await live.count(),4);
+    await page.locator('#snapshot').click();
+    await page.waitForFunction(()=>document.querySelector('#stats').textContent.includes('Snapshot 4'));
+    assert.equal(await live.count(),0);
+    assert.equal(await page.locator('#chart canvas[content=drawable]').count(),0);
+    console.log('PASS persistent controls, automatic selection, keyboard and snapshot cleanup');
+
     const legacy=pathToFileURL(path.join(__dirname,'../examples/series.html'));
     legacy.hash='calendar';
     await page.goto(legacy.href,{waitUntil:'commit'});

@@ -28,6 +28,432 @@ var EChartsHtmlLabel = (() => {
     whenHtmlLabelsReady: () => whenHtmlLabelsReady
   });
 
+  // src/bitmap.ts
+  var Limit = class extends Error {
+  };
+  var Timeout = class extends Error {
+  };
+  function positive(n, name, zero = false) {
+    if (!Number.isSafeInteger(n) || n < (zero ? 0 : 1)) throw new RangeError(name);
+    return n;
+  }
+  function context(doc) {
+    const canvas = doc.createElement("canvas");
+    canvas.setAttribute("content", "drawable");
+    if (canvas.content !== "drawable") return;
+    const ctx = canvas.getContext("2d");
+    if (ctx && typeof ctx.drawElementImage === "function") return { canvas, ctx };
+  }
+  function paint(canvas, signal, ms, draw) {
+    return new Promise((resolve, reject) => {
+      const cleanup = () => {
+        clearTimeout(timer);
+        canvas.removeEventListener("paint", ready);
+        signal.removeEventListener("abort", abort);
+      };
+      const abort = () => {
+        cleanup();
+        reject(new Error("Cancelled"));
+      };
+      const ready = () => {
+        cleanup();
+        try {
+          draw();
+          resolve();
+        } catch (error) {
+          reject(error);
+        }
+      };
+      const timer = setTimeout(() => {
+        cleanup();
+        reject(new Timeout("paint timeout"));
+      }, ms);
+      canvas.addEventListener("paint", ready, { once: true });
+      signal.addEventListener("abort", abort, { once: true });
+      if (signal.aborted) abort();
+      else {
+        try {
+          canvas.requestPaint?.();
+        } catch (error) {
+          cleanup();
+          reject(error);
+        }
+      }
+    });
+  }
+  function asError(error) {
+    return error instanceof Error ? error : new Error(String(error));
+  }
+  function reason(error) {
+    return error instanceof Limit ? "limit" : error instanceof Timeout ? "timeout" : "error";
+  }
+  async function waitForAssets(doc, tasks, signal, ms) {
+    const waiting = /* @__PURE__ */ new Set();
+    const promises = [];
+    for (const task of tasks) {
+      if (task.failure) continue;
+      const images = Array.from(task.box.querySelectorAll?.("img") ?? []);
+      if (!images.length) continue;
+      waiting.add(task);
+      promises.push(Promise.all(images.map(async (img) => {
+        img.loading = "eager";
+        await img.decode();
+      })).then(() => {
+        waiting.delete(task);
+      }, (error) => {
+        if (waiting.delete(task)) task.failure = asError(error);
+      }));
+    }
+    if (doc.fonts) {
+      void tasks[0].box.offsetWidth;
+      if (doc.fonts.status === "loading") {
+        promises.push(doc.fonts.ready.then(() => {
+        }));
+      }
+    }
+    if (!promises.length) return;
+    let timer;
+    let stop2;
+    try {
+      await Promise.race([Promise.all(promises), new Promise((resolve, reject) => {
+        stop2 = () => reject(new Error("Cancelled"));
+        signal.addEventListener("abort", stop2, { once: true });
+        timer = setTimeout(() => {
+          const error = new Timeout("Asset timeout");
+          for (const task of waiting) task.failure = error;
+          waiting.clear();
+          if (doc.fonts?.status === "loading") reject(error);
+          else resolve();
+        }, ms);
+        if (signal.aborted) stop2();
+      })]);
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", stop2);
+    }
+  }
+  function createTask(doc, rule, content, key, pooled) {
+    const box = pooled ?? doc.createElement("div");
+    box.setAttribute("drawable", "");
+    box.style.cssText = "position:absolute;top:0;left:0;display:grid;box-sizing:border-box;margin:0;padding:0;border:0;overflow:hidden;width:max-content;height:max-content";
+    if (rule.width) box.style.width = rule.width + "px";
+    if (rule.height) box.style.height = rule.height + "px";
+    if (typeof content === "string") box.textContent = content;
+    else if ("mountBatch" in content && content.kind === "ehl-snapshot") {
+      return { box, component: content, key, width: rule.width ?? 0, height: rule.height ?? 0 };
+    } else {
+      if (!("nodeType" in content) || content.nodeType !== 1 || content.parentNode || content.ownerDocument !== doc)
+        throw new TypeError("Return a new detached element from the chart document");
+      box.append(content);
+    }
+    return { box, key, width: rule.width ?? 0, height: rule.height ?? 0 };
+  }
+  async function mountComponents(tasks, mounted, signal, timeout) {
+    const groups = /* @__PURE__ */ new Map();
+    for (const task of tasks) {
+      const mount = task.component?.mountBatch;
+      if (!mount) continue;
+      if (!groups.has(mount)) groups.set(mount, []);
+      groups.get(mount).push(task);
+    }
+    await Promise.all([...groups].map(async ([mount, group]) => {
+      if (signal.aborted) return;
+      let timer;
+      let abort;
+      try {
+        const batch = mount(group.map((task) => ({
+          target: task.box,
+          value: task.component.value,
+          fail(error) {
+            task.failure ?? (task.failure = asError(error));
+          }
+        })), signal);
+        mounted.push(batch);
+        await Promise.race([batch.ready, new Promise((resolve, reject) => {
+          timer = setTimeout(() => reject(new Timeout("Component commit timeout")), timeout);
+          abort = resolve;
+          signal.addEventListener("abort", abort, { once: true });
+          if (signal.aborted) resolve();
+        })]);
+      } catch (error) {
+        for (const task of group) task.failure ?? (task.failure = asError(error));
+      } finally {
+        clearTimeout(timer);
+        if (abort) signal.removeEventListener("abort", abort);
+      }
+    }));
+  }
+  async function rasterize(doc, support, tasks, order, rejected, ratio, budget, timeout, wait, signal, store) {
+    const { canvas, ctx } = support;
+    canvas.setAttribute("aria-hidden", "true");
+    canvas.setAttribute("data-echarts-html-label", "");
+    canvas.setAttribute("inert", "");
+    canvas.style.cssText = "position:fixed;left:0;top:0;pointer-events:none;opacity:0;width:1px;height:1px;display:block;margin:0;padding:0;border:0";
+    for (const task of tasks) canvas.append(task.box);
+    doc.body.append(canvas);
+    const mounted = [];
+    try {
+      if (tasks.some((task) => task.component)) {
+        await mountComponents(tasks, mounted, signal, timeout);
+        if (signal.aborted) return;
+      }
+      if (wait && (doc.fonts || tasks.some((t) => t.box.querySelector?.("img")))) {
+        await waitForAssets(doc, tasks, signal, timeout);
+      }
+      if (signal.aborted) return;
+      const scratchBudget = budget;
+      let maxW = 0, maxH = 0;
+      const sizes = [];
+      for (const task of order) {
+        if ("image" in task) {
+          if (task.bytes > budget) rejected.add(task);
+          else budget -= task.bytes;
+          continue;
+        }
+        if (task.failure) continue;
+        try {
+          if (!task.width || !task.height) {
+            const rect = task.box.getBoundingClientRect();
+            task.width || (task.width = Math.ceil(rect.width));
+            task.height || (task.height = Math.ceil(rect.height));
+          }
+          const w = Math.ceil(task.width * ratio), h = Math.ceil(task.height * ratio);
+          if (!(w > 0 && h > 0)) throw new Error("Empty HTML label");
+          const nextW = Math.max(w, maxW), nextH = Math.max(h, maxH);
+          if (w * h * 4 > budget || nextW * nextH * 4 > scratchBudget || Math.max(w, h) > 8192) throw new Limit("Bitmap budget");
+          maxW = nextW;
+          maxH = nextH;
+          budget -= w * h * 4;
+          sizes.push({ task, w, h });
+        } catch (error) {
+          task.failure = asError(error);
+        }
+      }
+      if (!sizes.length) return;
+      canvas.width = maxW;
+      canvas.height = maxH;
+      canvas.style.width = Math.ceil(maxW / ratio) + "px";
+      canvas.style.height = Math.ceil(maxH / ratio) + "px";
+      await paint(canvas, signal, timeout, () => {
+        for (const { task, w, h } of sizes) {
+          if (task.failure) continue;
+          try {
+            ctx.clearRect(0, 0, w, h);
+            ctx.drawElementImage(task.box, 0, 0, w, h);
+            if (store) {
+              task.tile = store(canvas, task, w, h);
+              continue;
+            }
+            const image = doc.createElement("canvas");
+            image.width = w;
+            image.height = h;
+            const copy = image.getContext("2d");
+            if (!copy) throw new Error("Cannot create label bitmap");
+            copy.drawImage(canvas, 0, 0, w, h, 0, 0, w, h);
+            task.tile = { image, width: task.width, height: task.height, bytes: w * h * 4 };
+          } catch (error) {
+            task.failure = asError(error);
+          }
+        }
+      });
+    } catch (error) {
+      for (const task of tasks) task.failure ?? (task.failure = asError(error));
+    } finally {
+      if (mounted.length) await Promise.allSettled(mounted.map(async (batch) => batch.dispose()));
+      canvas.remove();
+      canvas.width = canvas.height = 0;
+    }
+  }
+
+  // src/live.ts
+  function interactive(value) {
+    if (typeof value === "string") return false;
+    if ("mountBatch" in value) return true;
+    const selector = 'button,input,select,textarea,a[href],summary,[tabindex],[contenteditable],[role="button"],[data-ehl-live]';
+    return value.matches(selector) || !!value.querySelector(selector);
+  }
+  var LiveLabels = class {
+    constructor(api) {
+      this.api = api;
+      this.entries = /* @__PURE__ */ new Map();
+      this.owned = /* @__PURE__ */ new Set();
+      this.role = false;
+      this.sync = () => {
+        if (this.api.isDisposed()) {
+          this.clear();
+          return;
+        }
+        for (const e of this.entries.values()) {
+          if (!e.active) continue;
+          const { surface, layer } = e;
+          const text = e.target.text;
+          const image = text.childrenRef?.().find((child) => child.style?.image === surface);
+          const style = image?.style;
+          if (!style || text.ignore || text.invisible || image?.ignore || image?.invisible || style.opacity === 0) {
+            if (e.geometry) {
+              layer.clearElementGeometry?.(surface);
+              surface.inert = true;
+              e.geometry = void 0;
+            }
+            continue;
+          }
+          const m = text.getComputedTransform?.() || [1, 0, 0, 1, 0, 0];
+          const x = style.x, y = style.y;
+          const values = [m[0], m[1], m[2], m[3], m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+          const signature = values.join(",");
+          if (signature === e.geometry || !values.every(Number.isFinite)) continue;
+          const Matrix = layer.ownerDocument.defaultView.DOMMatrix;
+          layer.updateElementGeometry(surface, { canvasTransform: new Matrix(values) });
+          e.geometry = signature;
+          surface.inert = false;
+        }
+      };
+      this.zr = api.getZr();
+      this.root = api.getDom();
+    }
+    layer(target) {
+      const text = target.text;
+      if (!text?.childrenRef || !this.zr.painter.getLayer) return;
+      const layer = this.zr.painter.getLayer(text.zlevel ?? 0)?.dom;
+      if (!layer || !this.root.contains(layer) || typeof layer.updateElementGeometry !== "function" || layer.hasAttribute("content") && layer.getAttribute("content") !== "drawable") return;
+      return layer;
+    }
+    previous(target, layer) {
+      const old = this.entries.get(target.text);
+      if (old && old.layer === layer && old.target.rule.render === target.rule.render && !old.task.component && old.target.params.seriesId === target.params.seriesId && old.target.params.dataIndex === target.params.dataIndex && old.target.rule.width === target.rule.width && old.target.rule.height === target.rule.height && old.task.tile && !old.task.failure) return old.task;
+    }
+    watch() {
+      this.zr.on("rendered", this.sync);
+      const win = this.root.ownerDocument.defaultView;
+      this.observer = new win.MutationObserver(() => {
+        if (this.api.isDisposed()) this.clear();
+        else for (const e of this.entries.values()) {
+          if (!this.root.contains(e.layer) || e.surface.parentNode !== e.layer) this.drop(e);
+        }
+      });
+      this.observer.observe(this.root, { childList: true, subtree: true });
+      if (this.root.tagName === "CANVAS") this.timer = setInterval(() => {
+        if (this.api.isDisposed()) this.clear();
+      }, 500);
+    }
+    drop(entry) {
+      this.entries.delete(entry.target.text);
+      entry.controller.abort();
+      entry.surface.removeEventListener("paint", entry.update);
+      for (const m of entry.mounted.splice(0)) void Promise.resolve().then(() => m.dispose()).catch(() => {
+      });
+      entry.surface.remove();
+      entry.surface.width = entry.surface.height = 0;
+    }
+    async prepare(target, task, layer, batch, timeout, assets) {
+      const text = target.text;
+      const old = this.entries.get(text);
+      if (old && old.task === task) {
+        old.target = target;
+        old.batch = batch;
+        old.active = false;
+        old.surface.removeEventListener("paint", old.update);
+        return;
+      }
+      if (old) this.drop(old);
+      const doc = layer.ownerDocument;
+      if (!layer.hasAttribute("content")) {
+        layer.setAttribute("content", "drawable");
+        this.owned.add(layer);
+      }
+      const surface = doc.createElement("canvas");
+      surface.setAttribute("content", "drawable");
+      surface.setAttribute("drawable", "");
+      surface.setAttribute("data-ehl-live", "");
+      surface.style.cssText = "position:absolute;left:0;top:0;pointer-events:auto;user-select:text;width:1px;height:1px";
+      task.box.style.userSelect = "text";
+      surface.inert = true;
+      surface.append(task.box);
+      if (!this.entries.size && !this.observer) this.watch();
+      const controller = new AbortController();
+      const entry = { target, layer, surface, task, batch, controller, mounted: [], active: false, update: () => {
+      } };
+      this.entries.set(text, entry);
+      layer.append(surface);
+      const cancel = () => controller.abort();
+      batch.addEventListener("abort", cancel, { once: true });
+      try {
+        if (task.component) await mountComponents([task], entry.mounted, controller.signal, timeout);
+        if (assets && !controller.signal.aborted) await waitForAssets(doc, [task], controller.signal, timeout);
+        if (task.failure) throw task.failure;
+      } finally {
+        batch.removeEventListener("abort", cancel);
+      }
+    }
+    draw(target, task, ratio, remaining, signal, timeout) {
+      const entry = this.entries.get(target.text);
+      const { surface } = entry;
+      const width = task.width = target.rule.width ?? task.box.offsetWidth;
+      const height = task.height = target.rule.height ?? task.box.offsetHeight;
+      const w = Math.ceil(width * ratio), h = Math.ceil(height * ratio);
+      if (!w || !h || Math.max(w, h) > 8192 || w * h * 4 > remaining) throw new Limit("Live label budget");
+      surface.style.width = width + "px";
+      surface.style.height = height + "px";
+      if (surface.width !== w) surface.width = w;
+      if (surface.height !== h) surface.height = h;
+      const ctx = surface.getContext("2d");
+      const draw = () => {
+        ctx.clearRect(0, 0, w, h);
+        ctx.drawElementImage(task.box, 0, 0, w, h);
+      };
+      const ready = paint(surface, signal, timeout, draw).then(() => {
+        if (signal.aborted || entry.batch !== signal) return;
+        task.tile = { image: surface, width, height, bytes: w * h * 4 };
+        entry.update = () => {
+          if (entry.controller.signal.aborted || !entry.active) return;
+          draw();
+          target.text?.markRedraw?.();
+          this.zr.refresh();
+        };
+        surface.addEventListener("paint", entry.update);
+      });
+      return { ready, bytes: w * h * 4 };
+    }
+    pause() {
+      for (const entry of this.entries.values()) entry.active = false;
+    }
+    commit(batch) {
+      for (const entry of this.entries.values()) {
+        if (entry.batch !== batch || !entry.task.tile || entry.task.failure) this.drop(entry);
+        else entry.active = true;
+      }
+      for (const layer of this.owned) {
+        if (!layer.querySelector("[drawable]")) {
+          layer.removeAttribute("content");
+          this.owned.delete(layer);
+        }
+      }
+      if (!this.entries.size) this.clear();
+      else {
+        if (this.root.getAttribute("role") === "img") {
+          this.root.setAttribute("role", "group");
+          this.role = true;
+        }
+        this.sync();
+      }
+    }
+    clear() {
+      for (const entry of this.entries.values()) this.drop(entry);
+      if (this.observer) {
+        this.observer.disconnect();
+        this.observer = void 0;
+        if (!this.api.isDisposed()) this.zr.off("rendered", this.sync);
+      }
+      clearInterval(this.timer);
+      for (const layer of this.owned) {
+        if (!layer.querySelector("[drawable]")) layer.removeAttribute("content");
+      }
+      this.owned.clear();
+      if (this.role && this.root.getAttribute("role") === "group") this.root.setAttribute("role", "img");
+      this.role = false;
+    }
+  };
+
   // src/layout.ts
   var identity = [1, 0, 0, 1, 0, 0];
   var defaults = ["current", "top", "bottom", "right", "left"];
@@ -125,7 +551,7 @@ var EChartsHtmlLabel = (() => {
   }
   function placeLabels(entries, zr, undo) {
     const stats = { moved: 0, hidden: 0 };
-    const trace = entries.some(e => e.options?.diagnostics);
+    const trace = entries.some((e) => e.options?.diagnostics);
     const start = trace ? performance.now() : 0;
     if (trace) stats.diagnostics = { elapsedMs: 0, placements: [] };
     const width = zr.getWidth?.(), height = zr.getHeight?.();
@@ -182,7 +608,7 @@ var EChartsHtmlLabel = (() => {
         break;
       }
       if (!placed) {
-        if (options?.diagnostics) stats.diagnostics.placements.push({ componentIndex: entry.componentIndex, dataIndex: entry.dataIndex, original: box, placed: options.overflow === 'keep' ? box : null });
+        if (options?.diagnostics) stats.diagnostics.placements.push({ componentIndex: entry.componentIndex, dataIndex: entry.dataIndex, original: box, placed: options.overflow === "keep" ? box : null });
         if (options.overflow === "keep") occupied(box, gap, true);
         else {
           hide(text, undo);
@@ -430,243 +856,6 @@ var EChartsHtmlLabel = (() => {
     }
   }
 
-  // src/bitmap.ts
-  var Limit = class extends Error {
-  };
-  var Timeout = class extends Error {
-  };
-  function positive(n, name, zero = false) {
-    if (!Number.isSafeInteger(n) || n < (zero ? 0 : 1)) throw new RangeError(name);
-    return n;
-  }
-  function context(doc) {
-    const canvas = doc.createElement("canvas");
-    canvas.setAttribute("content", "drawable");
-    if (canvas.content !== "drawable") return;
-    const ctx = canvas.getContext("2d");
-    if (ctx && typeof ctx.drawElementImage === "function") return { canvas, ctx };
-  }
-  function paint(canvas, signal, ms, draw) {
-    return new Promise((resolve, reject) => {
-      const cleanup = () => {
-        clearTimeout(timer);
-        canvas.removeEventListener("paint", ready);
-        signal.removeEventListener("abort", abort);
-      };
-      const abort = () => {
-        cleanup();
-        reject(new Error("Cancelled"));
-      };
-      const ready = () => {
-        cleanup();
-        try {
-          draw();
-          resolve();
-        } catch (error) {
-          reject(error);
-        }
-      };
-      const timer = setTimeout(() => {
-        cleanup();
-        reject(new Timeout("paint timeout"));
-      }, ms);
-      canvas.addEventListener("paint", ready, { once: true });
-      signal.addEventListener("abort", abort, { once: true });
-      if (signal.aborted) abort();
-      else {
-        try {
-          canvas.requestPaint?.();
-        } catch (error) {
-          cleanup();
-          reject(error);
-        }
-      }
-    });
-  }
-  function asError(error) {
-    return error instanceof Error ? error : new Error(String(error));
-  }
-  function reason(error) {
-    return error instanceof Limit ? "limit" : error instanceof Timeout ? "timeout" : "error";
-  }
-  async function waitForAssets(doc, tasks, signal, ms) {
-    const waiting = /* @__PURE__ */ new Set();
-    const promises = [];
-    for (const task of tasks) {
-      if (task.failure) continue;
-      const images = Array.from(task.box.querySelectorAll?.("img") ?? []);
-      if (!images.length) continue;
-      waiting.add(task);
-      promises.push(Promise.all(images.map(async (img) => {
-        img.loading = "eager";
-        await img.decode();
-      })).then(() => {
-        waiting.delete(task);
-      }, (error) => {
-        if (waiting.delete(task)) task.failure = asError(error);
-      }));
-    }
-    if (doc.fonts) {
-      void tasks[0].box.offsetWidth;
-      if (doc.fonts.status === "loading") {
-        promises.push(doc.fonts.ready.then(() => {
-        }));
-      }
-    }
-    if (!promises.length) return;
-    let timer;
-    let stop2;
-    try {
-      await Promise.race([Promise.all(promises), new Promise((resolve, reject) => {
-        stop2 = () => reject(new Error("Cancelled"));
-        signal.addEventListener("abort", stop2, { once: true });
-        timer = setTimeout(() => {
-          const error = new Timeout("Asset timeout");
-          for (const task of waiting) task.failure = error;
-          waiting.clear();
-          if (doc.fonts?.status === "loading") reject(error);
-          else resolve();
-        }, ms);
-        if (signal.aborted) stop2();
-      })]);
-    } finally {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", stop2);
-    }
-  }
-  function createTask(doc, rule, content, key, pooled) {
-    const box = pooled ?? doc.createElement("div");
-    box.setAttribute("drawable", "");
-    box.style.cssText = "position:absolute;top:0;left:0;display:grid;box-sizing:border-box;margin:0;padding:0;border:0;overflow:hidden;width:max-content;height:max-content";
-    if (rule.width) box.style.width = rule.width + "px";
-    if (rule.height) box.style.height = rule.height + "px";
-    if (typeof content === "string") box.textContent = content;
-    else if ("mountBatch" in content && content.kind === "ehl-snapshot") {
-      return { box, component: content, key, width: rule.width ?? 0, height: rule.height ?? 0 };
-    } else {
-      if (!("nodeType" in content) || content.nodeType !== 1 || content.parentNode || content.ownerDocument !== doc)
-        throw new TypeError("Return a new detached element from the chart document");
-      box.append(content);
-    }
-    return { box, key, width: rule.width ?? 0, height: rule.height ?? 0 };
-  }
-  async function mountComponents(tasks, mounted, signal, timeout) {
-    const groups = /* @__PURE__ */ new Map();
-    for (const task of tasks) {
-      const mount = task.component?.mountBatch;
-      if (!mount) continue;
-      if (!groups.has(mount)) groups.set(mount, []);
-      groups.get(mount).push(task);
-    }
-    await Promise.all([...groups].map(async ([mount, group]) => {
-      if (signal.aborted) return;
-      let timer;
-      let abort;
-      try {
-        const batch = mount(group.map((task) => ({
-          target: task.box,
-          value: task.component.value,
-          fail(error) {
-            task.failure ?? (task.failure = asError(error));
-          }
-        })), signal);
-        mounted.push(batch);
-        await Promise.race([batch.ready, new Promise((resolve, reject) => {
-          timer = setTimeout(() => reject(new Timeout("Component commit timeout")), timeout);
-          abort = resolve;
-          signal.addEventListener("abort", abort, { once: true });
-          if (signal.aborted) resolve();
-        })]);
-      } catch (error) {
-        for (const task of group) task.failure ?? (task.failure = asError(error));
-      } finally {
-        clearTimeout(timer);
-        if (abort) signal.removeEventListener("abort", abort);
-      }
-    }));
-  }
-  async function rasterize(doc, support, tasks, order, rejected, ratio, budget, timeout, wait, signal, store) {
-    const { canvas, ctx } = support;
-    canvas.setAttribute("aria-hidden", "true");
-    canvas.setAttribute("data-echarts-html-label", "");
-    canvas.setAttribute("inert", "");
-    canvas.style.cssText = "position:fixed;left:0;top:0;pointer-events:none;opacity:0;width:1px;height:1px;display:block;margin:0;padding:0;border:0";
-    for (const task of tasks) canvas.append(task.box);
-    doc.body.append(canvas);
-    const mounted = [];
-    try {
-      if (tasks.some((task) => task.component)) {
-        await mountComponents(tasks, mounted, signal, timeout);
-        if (signal.aborted) return;
-      }
-      if (wait && (doc.fonts || tasks.some((t) => t.box.querySelector?.("img")))) {
-        await waitForAssets(doc, tasks, signal, timeout);
-      }
-      if (signal.aborted) return;
-      const scratchBudget = budget;
-      let maxW = 0, maxH = 0;
-      const sizes = [];
-      for (const task of order) {
-        if ("image" in task) {
-          if (task.bytes > budget) rejected.add(task);
-          else budget -= task.bytes;
-          continue;
-        }
-        if (task.failure) continue;
-        try {
-          if (!task.width || !task.height) {
-            const rect = task.box.getBoundingClientRect();
-            task.width || (task.width = Math.ceil(rect.width));
-            task.height || (task.height = Math.ceil(rect.height));
-          }
-          const w = Math.ceil(task.width * ratio), h = Math.ceil(task.height * ratio);
-          if (!(w > 0 && h > 0)) throw new Error("Empty HTML label");
-          const nextW = Math.max(w, maxW), nextH = Math.max(h, maxH);
-          if (w * h * 4 > budget || nextW * nextH * 4 > scratchBudget || Math.max(w, h) > 8192) throw new Limit("Bitmap budget");
-          maxW = nextW;
-          maxH = nextH;
-          budget -= w * h * 4;
-          sizes.push({ task, w, h });
-        } catch (error) {
-          task.failure = asError(error);
-        }
-      }
-      if (!sizes.length) return;
-      canvas.width = maxW;
-      canvas.height = maxH;
-      canvas.style.width = Math.ceil(maxW / ratio) + "px";
-      canvas.style.height = Math.ceil(maxH / ratio) + "px";
-      await paint(canvas, signal, timeout, () => {
-        for (const { task, w, h } of sizes) {
-          if (task.failure) continue;
-          try {
-            ctx.clearRect(0, 0, w, h);
-            ctx.drawElementImage(task.box, 0, 0, w, h);
-            if (store) {
-              task.tile = store(canvas, task, w, h);
-              continue;
-            }
-            const image = doc.createElement("canvas");
-            image.width = w;
-            image.height = h;
-            const copy = image.getContext("2d");
-            if (!copy) throw new Error("Cannot create label bitmap");
-            copy.drawImage(canvas, 0, 0, w, h, 0, 0, w, h);
-            task.tile = { image, width: task.width, height: task.height, bytes: w * h * 4 };
-          } catch (error) {
-            task.failure = asError(error);
-          }
-        }
-      });
-    } catch (error) {
-      for (const task of tasks) task.failure ?? (task.failure = asError(error));
-    } finally {
-      if (mounted.length) await Promise.allSettled(mounted.map(async (batch) => batch.dispose()));
-      canvas.remove();
-      canvas.width = canvas.height = 0;
-    }
-  }
-
   // src/engine.ts
   function tileFor(target) {
     const source = target.source;
@@ -702,6 +891,7 @@ var EChartsHtmlLabel = (() => {
     return revision.value;
   }
   function createEngine(chart, options, mode) {
+    const maxLive = positive(options.maxLiveLabels ?? 64, "maxLiveLabels", true);
     const max = positive(options.maxLabels ?? 5e3, "maxLabels", true);
     const entries = positive(options.maxCacheEntries ?? 512, "maxCacheEntries", true);
     const budget = positive(options.maxBytes ?? 32 * 1024 * 1024, "maxBytes");
@@ -768,7 +958,7 @@ var EChartsHtmlLabel = (() => {
       if (!renderIds.has(render2)) renderIds.set(render2, ++nextId);
       return fingerprint([...prefix, "auto", renderIds.get(render2), params]);
     }
-    async function render(collect3, signal, reserved = { rows: 0, bytes: 0, rendered: 0 }, defer = mode === "declarative") {
+    async function render(collect3, signal, reserved = { rows: 0, bytes: 0, rendered: 0 }, defer = mode === "declarative", liveManager) {
       const issues = [];
       function fail(p, error) {
         const { target, componentIndex, seriesIndex, dataIndex, state } = p;
@@ -817,6 +1007,8 @@ var EChartsHtmlLabel = (() => {
         if (Number.isFinite(ranks.get(base))) targets.push(target);
       }
       if (sort) targets.sort((a, b) => ranks.get(b.base ?? b) - ranks.get(a.base ?? a));
+      const persistent = /* @__PURE__ */ new Map();
+      const mounts = [];
       const queued = /* @__PURE__ */ new Map();
       const pending = [];
       const order = /* @__PURE__ */ new Set();
@@ -830,6 +1022,32 @@ var EChartsHtmlLabel = (() => {
           const row = (params.labelRole === "edgeLabel" ? "edge" : params.target) + "/" + params.componentIndex + "/" + params.dataIndex;
           if (admitted.size + reserved.rows >= max && !admitted.has(row)) throw new Limit("maxLabels");
           const render2 = params.state === "normal" ? rule.render : rule.states[params.state];
+          const policy = rule.htmlMode ?? options.htmlMode ?? "snapshot";
+          if (!["snapshot", "live", "auto"].includes(policy)) throw new TypeError("Invalid htmlMode");
+          const eligible = policy !== "snapshot" && params.state === "normal" && !!liveManager;
+          if (eligible && policy === "live" && persistent.size >= maxLive) throw new Limit("maxLiveLabels");
+          const manager = eligible && persistent.size < maxLive ? liveManager() : void 0;
+          const layer = manager?.layer(target);
+          if (rule.width !== void 0) positive(rule.width, "width");
+          if (rule.height !== void 0) positive(rule.height, "height");
+          let output;
+          if (eligible && policy === "live" && !layer) throw new Error("Live canvas geometry unavailable");
+          if (layer && manager) {
+            const old = manager.previous(target, layer);
+            const previous = old?.box.firstElementChild;
+            output = render2(params, previous ?? void 0);
+            if (output === null) continue;
+            if (policy === "live" || interactive(output)) {
+              const task2 = old && output === previous ? old : createTask(doc, rule, output);
+              persistent.set(target, task2);
+              target.source = task2;
+              admitted.add(row);
+              mounts.push(manager.prepare(target, task2, layer, signal, timeout, options.waitForAssets !== false).catch((error) => {
+                task2.failure = error;
+              }));
+              continue;
+            }
+          }
           const key = cacheKey(rule, params, render2);
           if (key !== void 0) {
             const hit = lru.get(key);
@@ -848,9 +1066,7 @@ var EChartsHtmlLabel = (() => {
             }
           }
           if (pending.length + reserved.rendered >= unique) throw new Limit("maxUniqueLabels");
-          if (rule.width !== void 0) positive(rule.width, "width");
-          if (rule.height !== void 0) positive(rule.height, "height");
-          const content = render2(params);
+          const content = output ?? render2(params);
           if (content === null) continue;
           const task = createTask(doc, rule, content, key);
           pending.push(task);
@@ -863,11 +1079,31 @@ var EChartsHtmlLabel = (() => {
         }
       }
       if (atomic && issues.length) return native2(issues[0].reason);
+      let available = budget - reserved.bytes;
+      if (mounts.length) {
+        await Promise.all(mounts);
+        const draws = [];
+        for (const [target, task] of persistent) {
+          if (signal.aborted || task.failure) continue;
+          try {
+            const { ready, bytes: bytes2 } = liveManager().draw(target, task, ratio, available, signal, timeout);
+            available -= bytes2;
+            draws.push(ready.catch((error) => {
+              task.failure = error;
+              task.tile = void 0;
+            }));
+          } catch (error) {
+            task.failure = error;
+            task.tile = void 0;
+          }
+        }
+        await Promise.all(draws);
+      }
       if (!signal.aborted && pending.length) {
-        await rasterize(doc, support, pending, order, rejected, ratio, budget - reserved.bytes, timeout, options.waitForAssets !== false, signal);
+        await rasterize(doc, support, pending, order, rejected, ratio, available, timeout, options.waitForAssets !== false, signal);
       }
       if (!pending.length) {
-        let remaining = budget - reserved.bytes;
+        let remaining = available;
         for (const tile of order) if ("image" in tile) {
           if (tile.bytes > remaining) rejected.add(tile);
           else remaining -= tile.bytes;
@@ -890,7 +1126,9 @@ var EChartsHtmlLabel = (() => {
         rendered++;
         if (task.key !== void 0) cache(task.key, task.tile);
       }
-      const result = { mode: "html", rendered, reused: count - rendered };
+      const live = [...persistent.values()].filter((task) => task.tile && !task.failure).length;
+      rendered += live;
+      const result = { mode: "html", rendered, reused: count - rendered, ...live ? { live } : {} };
       if (issues.length) result.issues = issues;
       return { targets, result };
     }
@@ -942,6 +1180,7 @@ var EChartsHtmlLabel = (() => {
   function slot(rule) {
     return {
       renderMode: "html",
+      htmlMode: rule.htmlMode,
       htmlFormatter: rule.render,
       htmlWidth: rule.width,
       htmlHeight: rule.height,
@@ -960,6 +1199,7 @@ var EChartsHtmlLabel = (() => {
     const add = (state, config, render) => {
       const rule = {
         render,
+        htmlMode: config.htmlMode,
         states: state === "normal" ? void 0 : { [state]: render },
         width: config.htmlWidth,
         height: config.htmlHeight,
@@ -971,7 +1211,7 @@ var EChartsHtmlLabel = (() => {
         key: config.htmlKey,
         version: config.htmlVersion
       };
-      const target = { params: state === "normal" ? params : { ...params, state }, rule, base: item.targets.normal };
+      const target = { text, params: state === "normal" ? params : { ...params, state }, rule, base: item.targets.normal };
       item.targets[state] = target;
       targets.push(target);
     };
@@ -1074,6 +1314,7 @@ var EChartsHtmlLabel = (() => {
   var controllers = /* @__PURE__ */ new WeakMap();
   var sessions = /* @__PURE__ */ new WeakMap();
   function stop(session) {
+    session.live?.pause();
     session.controller?.abort();
     session.controller = void 0;
     for (const undo of session.undo.splice(0).reverse()) undo();
@@ -1095,6 +1336,7 @@ var EChartsHtmlLabel = (() => {
       if (optedIn(s) || (supported.has(s.subType) || s.subType === "gauge") && rules.some((rule) => (rule.target ?? "series") === "series" && (rule.seriesIndex ?? 0) === (s.seriesIndex ?? 0))) series.push(s);
     });
     if (!series.length && !components.length || api.isSSR?.()) {
+      session?.live?.clear();
       sessions.delete(zr);
       return;
     }
@@ -1106,9 +1348,12 @@ var EChartsHtmlLabel = (() => {
       options.maxBytes,
       options.timeoutMs,
       options.waitForAssets,
-      options.overflowStrategy
+      options.overflowStrategy,
+      options.htmlMode,
+      options.maxLiveLabels
     ]);
     if (!session || session.signature !== signature || binding && binding.engine !== session.engine) {
+      session?.live?.clear();
       try {
         session = { signature, engine: binding?.engine ?? createEngine(api, options, "declarative"), previous: /* @__PURE__ */ new WeakMap(), undo: [] };
       } catch (error) {
@@ -1169,11 +1414,12 @@ var EChartsHtmlLabel = (() => {
           }
         }
         return targets;
-      }, job.signal, void 0, true);
+      }, job.signal, void 0, true, () => owner.live ?? (owner.live = new LiveLabels(api)));
       if (stale()) return cancelled();
       const hadPlaceholder = placeholders.length > 0;
       restore();
       if (batch.result.mode !== "html") {
+        owner.live?.clear();
         owner.previous = /* @__PURE__ */ new WeakMap();
         if (hadPlaceholder) zr.refreshImmediately();
         return batch.result;
@@ -1191,7 +1437,10 @@ var EChartsHtmlLabel = (() => {
         owner.undo.push(patch(item, tiles));
         if (tiles.normal) {
           const { rule, params } = item.targets.normal;
-          entries.push({ componentIndex: params.componentIndex, dataIndex: params.dataIndex, text: item.text,
+          entries.push({
+            componentIndex: params.componentIndex,
+            dataIndex: params.dataIndex,
+            text: item.text,
             host: item.host,
             point: params.labelRole !== "edgeLabel",
             graph: params.seriesType === "graph",
@@ -1205,11 +1454,15 @@ var EChartsHtmlLabel = (() => {
       if (entries.some((e) => e.options?.avoidOverlap || e.options?.diagnostics)) {
         batch.result.layout = layoutSnapshots(entries, api, owner.undo, stale);
       }
-      if (!stale()) zr.refreshImmediately();
+      if (!stale()) {
+        zr.refreshImmediately();
+        owner.live?.commit(job.signal);
+      }
       return stale() ? cancelled() : batch.result;
     })().catch((error) => {
       if (stale()) return cancelled();
       for (const undo of owner.undo.splice(0).reverse()) undo();
+      owner.live?.clear();
       return native("error", error);
     }).finally(() => {
       clearInterval(watchdog);
@@ -1236,6 +1489,7 @@ var EChartsHtmlLabel = (() => {
       }
       const session = sessions.get(bound);
       if (session) stop(session);
+      session?.live?.clear();
       sessions.delete(bound);
       controllers.delete(bound);
       bound = void 0;
@@ -1842,6 +2096,7 @@ var EChartsHtmlLabel = (() => {
         const list = Array.isArray(rules) ? rules : [rules];
         const series = sources(option);
         const useLayout = list.length && (options.afterLayout || list.some((rule) => {
+          if ((rule.htmlMode ?? options.htmlMode ?? "snapshot") !== "snapshot") return true;
           if (rule.placeholder || rule.labelRole || rule.htmlLayout?.avoidOverlap || rule.htmlLayout?.diagnostics) return true;
           if (rule.target && rule.target !== "series") return false;
           const s = series[rule.seriesIndex ?? 0];

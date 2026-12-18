@@ -1,6 +1,9 @@
+import { type LiveLabels } from './live.js';
+import type { Text } from './hosts.js';
 import { type Tile, type Task } from './bitmap.js';
 import type { Chart, LabelRule, LabelParams, Options, Result } from './index.js';
 export interface Target {
+    text?: Text;
     params: LabelParams;
     rule: LabelRule;
     base?: Target;
@@ -22,7 +25,7 @@ export declare function createEngine(chart: Pick<Chart, 'getDom' | 'getZr'>, opt
         rows: number;
         bytes: number;
         rendered: number;
-    }, defer?: boolean) => Promise<{
+    }, defer?: boolean, liveManager?: () => LiveLabels) => Promise<{
         targets: Target[];
         result: Result;
     }>;

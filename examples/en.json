@@ -394,5 +394,11 @@
   "zh-CN": "en-US",
   "'国'": "''",
   "#声明式标签": "/blob/main/README.en.md#declarative-labels",
-  "lang=\"zh-CN\"": "lang=\"en\""
+  "lang=\"zh-CN\"": "lang=\"en\"",
+  "实时标签与快照": "Live labels and snapshots",
+  "实时标签": "Live labels",
+  "点击带加号的标签，对比三种模式的交互和 DOM 数量。": "Click a plus label to compare interactivity and DOM counts across all three modes.",
+  "快照仅显示图像，按钮无法点击。": "Snapshot paints every label as an image. The buttons are inactive.",
+  "只有按钮保留 DOM，其余标签使用快照。": "Auto keeps the buttons live and uses snapshots for the two static labels.",
+  "全部标签保留 DOM，试试点击按钮或使用 Tab 和 Enter。": "Live keeps all four labels mounted. Click a button or use Tab and Enter."
 }
