@@ -10,16 +10,21 @@ const shared = [
 mkdirSync('_site', {recursive:true});
 for (const path of shared) copyFileSync(path, '_site/' + basename(path));
 
-for (const locale of ['', 'en/']) {
-  const src = 'examples/' + locale;
+// Keep /en/ as a bookmark-compatible alias for the English default.
+for (const locale of ['', 'en/', 'zh/']) {
+  const english = locale !== 'zh/';
+  const src = english ? 'examples/en/' : 'examples/';
   const dest = '_site/' + locale;
   mkdirSync(dest, {recursive:true});
   const pages = ['modes.html','index.html','benchmark.html','frameworks.html','series.html'];
   for (const name of pages) {
     const html = readFileSync(src + name, 'utf8');
     const root = locale ? '../' : '';
-    const page = html.replaceAll('src="' + root + '../node_modules/echarts/dist/', 'src="' + root)
-      .replaceAll('src="' + root + '../dist/', 'src="' + root);
+    const alternate = english ? root + 'zh/' : '../';
+    // Source previews and published pages have different asset depths.
+    const page = html.replaceAll(/src="(?:\.\.\/)+(?:node_modules\/echarts\/dist|dist)\//g, 'src="' + root)
+      .replaceAll(/"(?:\.\.\/)?icon\.svg"/g, '"' + root + 'icon.svg"')
+      .replace(/src="(?:\.\.\/)?language\.js"/, `data-alternate="${alternate}" src="${root}language.js"`);
     writeFileSync(dest + name, page);
   }
   for (const file of ['demo.css', 'source-files.js', 'source-viewer.js', 'frameworks.js', 'framework-sources.js',

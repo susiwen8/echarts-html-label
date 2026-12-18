@@ -1,6 +1,6 @@
 # echarts-html-label
 
-**简体中文** · [English](README.en.md) · [English examples](https://susiwen8.github.io/echarts-html-label/en/)
+**简体中文** · [English](README.en.md) · [English examples](https://susiwen8.github.io/echarts-html-label/en/) · [中文示例](https://susiwen8.github.io/echarts-html-label/zh/)
 
 为 Apache ECharts 6 的 Canvas 图表添加 CSS 排版的系列与组件标签。独立 TypeScript 包，提供 ESM、CommonJS、浏览器全局变量及类型声明。除宿主 ECharts 外无运行时依赖。当前为 0.1.0 预览版，未发布到 npm。
 

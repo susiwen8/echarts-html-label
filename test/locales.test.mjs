@@ -2,28 +2,34 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import { execFileSync } from 'node:child_process';
 
 const read = file => readFileSync(new URL('../' + file, import.meta.url), 'utf8');
 
 test('language links preserve the current page, query and selected chart or framework', () => {
-  for (const [lang, dir, prefix] of [['zh-CN', '', 'en/'], ['en', 'en/', '../']]) {
+  execFileSync(process.execPath, ['build-pages.mjs'], {cwd:new URL('../', import.meta.url)});
+  for (const [folder, lang, dir, prefix] of [
+    ['examples/', 'zh-CN', '', 'en/'], ['examples/', 'en', 'en/', '../'],
+    ['_site/', 'en', '', 'zh/'], ['_site/', 'en', 'en/', '../zh/'], ['_site/', 'zh-CN', 'zh/', '../']
+  ]) {
     for (const page of ['', 'index.html', 'modes.html', 'frameworks.html', 'benchmark.html']) {
       const file = page || 'index.html';
-      const html = read('examples/' + dir + file);
+      const html = read(folder + dir + file);
       assert.ok(html.includes('lang="' + lang + '"'));
       assert.ok(html.includes('language.js'));
       const location = { pathname: '/echarts-html-label/' + dir + page, search: '?test=1', hash: '#graph' };
       let link, onHash;
-      runInNewContext(read('examples/language.js'), {
+      runInNewContext(read(folder + 'language.js'), {
         location,
         document: {
+          currentScript: {dataset:{alternate:html.match(/data-alternate="([^"]+)"/)?.[1]}},
           documentElement: {lang}, createElement: () => ({}),
           querySelector: () => ({append: anchor => { link = anchor; }})
         },
         window: {addEventListener: (name, callback) => { if (name === 'hashchange') onHash = callback; }}
       });
       assert.equal(link.href, prefix + file + '?test=1#graph');
-      assert.equal(link.hreflang, dir ? 'zh-CN' : 'en');
+      assert.equal(link.hreflang, lang === 'en' ? 'zh-CN' : 'en');
       location.hash = page === 'frameworks.html' ? '#svelte' : '#avoidance';
       onHash();
       assert.equal(link.href, prefix + file + '?test=1' + location.hash);
@@ -57,7 +63,7 @@ test('both READMEs include the same example links and code blocks', () => {
   assert.doesNotMatch(en.replace('[简体中文]', ''), /\p{Script=Han}/u);
   const blocks = text => Array.from(text.matchAll(/^`{3}(\w+)$/gm), m => m[1]);
   assert.deepEqual(blocks(en), blocks(zh));
-  for (const [, page] of zh.matchAll(/github\.io\/echarts-html-label\/(?!en\/)([^)]*)\)/g)) {
+  for (const [, page] of zh.matchAll(/github\.io\/echarts-html-label\/(?!(?:en|zh)\/)([^)]*)\)/g)) {
     assert.ok(en.includes('github.io/echarts-html-label/en/' + page + ')'), page);
   }
 });
