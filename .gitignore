@@ -8,6 +8,7 @@ examples/demo.js
 examples/avoidance.js
 examples/scenes.js
 examples/modes.js
+examples/lab.js
 examples/benchmark.js
 examples/frameworks.js
 examples/framework-sources.js

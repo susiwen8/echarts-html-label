@@ -18,6 +18,12 @@ This standalone TypeScript package ships ESM, CommonJS, browser globals and type
 
 Switch between HTML snapshots and native rich text, render again to inspect cache hits, or export a 3× PNG.
 
+## Live demos
+
+Try [editable bars](https://susiwen8.github.io/echarts-html-label/en/lab.html#edit), a [simulated stock feed](https://susiwen8.github.io/echarts-html-label/en/lab.html#market), an [expandable team](https://susiwen8.github.io/echarts-html-label/en/lab.html#org) and [chart morphs](https://susiwen8.github.io/echarts-html-label/en/lab.html#morph). Edit a quarterly target with Enter, or use Escape to cancel. The stock feed runs locally and pauses while the page is hidden.
+
+The morph example uses ECharts Universal Transition for paths and a persistent scatter series for the HTML controls. Focus a label and press Left or Right to keep the same button while changing chart types. The example computes the label positions for these three layouts. Browsers without live drawing get ordinary chart text and controls below the chart.
+
 ## Installation
 
 Install from GitHub. Omit `echarts@6` if it is already installed.

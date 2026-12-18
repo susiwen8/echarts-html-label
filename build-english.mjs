@@ -8,7 +8,7 @@ const pattern = new RegExp(terms.map(term => term.replace(/[.*+?^${}()|[\]\\]/g,
 const dest = 'examples/en/';
 mkdirSync(dest + 'frameworks', {recursive:true});
 const files = [
-  'modes.ts', 'modes.html', 'index.html', 'series.html', 'benchmark.html', 'frameworks.html',
+  'lab.ts', 'lab.html', 'modes.ts', 'modes.html', 'index.html', 'series.html', 'benchmark.html', 'frameworks.html',
   'source-viewer.js', 'demo.css', 'demo.ts', 'scenes.ts', 'avoidance.ts', 'benchmark.ts',
   'frameworks/main.ts', 'frameworks/labels.tsx', 'frameworks/Sales.vue', 'frameworks/Sales.tsx',
   'frameworks/Sales.svelte', 'frameworks/Sales.d.svelte.ts', 'frameworks/modules.d.ts'

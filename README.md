@@ -14,6 +14,12 @@
 
 柱状图使用 `dataset` 和命名维度。点击「更新首项」可观察四种状态的增量绘制，悬停和点击柱子可切换状态。示例支持更新模拟数据、对比 HTML-in-Canvas 与原生 rich 标签、重复渲染查看缓存复用，以及导出 3× PNG。浏览器不支持 HTML-in-Canvas 时自动使用原生 rich 标签。
 
+## 交互实验
+
+试试[编辑数值](https://susiwen8.github.io/echarts-html-label/lab.html#edit)、[模拟行情](https://susiwen8.github.io/echarts-html-label/lab.html#market)、[团队架构](https://susiwen8.github.io/echarts-html-label/lab.html#org)和[形态切换](https://susiwen8.github.io/echarts-html-label/lab.html#morph)。修改季度目标后按回车确认，按 Esc 取消。行情数据在本地模拟，页面隐藏后暂停。
+
+形态切换使用 ECharts 的 Universal Transition 变换图形，另用一个持续存在的散点系列承载 HTML 控件。聚焦一个标签后按左右方向键，可在三种图形之间切换并保留同一个按钮。示例分别计算这三种布局中的标签位置。浏览器不支持实时绘制时，图表显示普通文字，操作控件移到图表下方。
+
 ## 安装
 
 可直接从 GitHub 安装，已有 ECharts 6 时可省略 echarts@6。

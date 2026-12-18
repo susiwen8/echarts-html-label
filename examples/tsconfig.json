@@ -7,6 +7,6 @@
     "moduleDetection": "legacy",
     "lib": ["ES2020", "DOM", "DOM.Iterable"]
   },
-  "include": ["demo.ts","scenes.ts","avoidance.ts","benchmark.ts","modes.ts"],
+  "include": ["demo.ts","scenes.ts","avoidance.ts","benchmark.ts","modes.ts","lab.ts"],
   "exclude": []
 }

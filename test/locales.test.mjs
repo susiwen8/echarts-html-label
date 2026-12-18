@@ -12,7 +12,7 @@ test('language links preserve the current page, query and selected chart or fram
     ['examples/', 'zh-CN', '', 'en/'], ['examples/', 'en', 'en/', '../'],
     ['_site/', 'en', '', 'zh/'], ['_site/', 'en', 'en/', '../zh/'], ['_site/', 'zh-CN', 'zh/', '../']
   ]) {
-    for (const page of ['', 'index.html', 'modes.html', 'frameworks.html', 'benchmark.html']) {
+    for (const page of ['', 'index.html', 'lab.html', 'modes.html', 'frameworks.html', 'benchmark.html']) {
       const file = page || 'index.html';
       const html = read(folder + dir + file);
       assert.ok(html.includes('lang="' + lang + '"'));

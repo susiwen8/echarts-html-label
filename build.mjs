@@ -31,7 +31,7 @@ for (const dir of ['examples/', 'examples/en/']) {
 
   // Bundle the actual example files as text so the viewer also works over file://.
   const files = {};
-  for (const name of ['demo.ts', 'demo.js', 'scenes.ts', 'scenes.js', 'avoidance.ts', 'avoidance.js', 'demo.css', 'benchmark.ts', 'benchmark.js', 'modes.ts', 'modes.js']) {
+  for (const name of ['demo.ts', 'demo.js', 'scenes.ts', 'scenes.js', 'avoidance.ts', 'avoidance.js', 'demo.css', 'benchmark.ts', 'benchmark.js', 'modes.ts', 'modes.js', 'lab.ts', 'lab.js']) {
     files[name] = readFileSync(dir + name, 'utf8');
   }
   writeFileSync(dir + 'source-files.js', 'const exampleSources = ' + JSON.stringify(files) + ';\n');
