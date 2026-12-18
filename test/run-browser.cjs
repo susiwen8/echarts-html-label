@@ -72,10 +72,46 @@ async function check(browser, fallback, requireNative) {
   await page.close();
 }
 
+async function checkTransitions(page, url) {
+  await page.goto(url + '#bar');
+  await page.waitForSelector('#status[data-mode="html"]');
+  const result = await page.evaluate(async () => {
+    const chart = echarts.getInstanceByDom(document.getElementById('chart'));
+    const save = document.getElementById('save');
+    const read = () => {
+      const bar = chart.getModel().getSeriesByIndex(0).getData().getItemGraphicEl(0);
+      return [bar.shape.height, bar.getTextContent().getComputedTransform()[5]];
+    };
+    const start = read();
+    document.getElementById('change').click();
+    const samples = [];
+    const deadline = performance.now() + 5000;
+    while (save.disabled && performance.now() < deadline) {
+      await new Promise(requestAnimationFrame);
+      samples.push(read());
+    }
+    const end = read();
+    return {
+      ready: !save.disabled && document.getElementById('status').dataset.mode === 'html',
+      moved: samples.some(frame => frame.every((v, i) => (v - start[i]) * (end[i] - v) > 0.01))
+    };
+  });
+  assert.ok(result.ready, 'export is available after the last frame');
+  assert.ok(result.moved, 'bar and label both pass through intermediate positions');
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  await page.click('#patch');
+  await page.waitForSelector('#status[data-mode="html"]');
+  assert.equal(await page.evaluate(() =>
+    echarts.getInstanceByDom(document.getElementById('chart')).getOption().animation), false);
+  await page.emulateMedia({reducedMotion: 'no-preference'});
+  console.log('PASS data transition, label motion and reduced motion');
+}
+
 async function checkDemo(browser) {
   const page = await browser.newPage();
   try {
     const demo = pathToFileURL(path.join(__dirname,'../examples/index.html'));
+    await checkTransitions(page, demo.href);
     demo.hash = 'components';
     await page.goto(demo.href);
     await page.evaluate(() => window.initialRender);

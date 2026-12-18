@@ -46,7 +46,7 @@ const scenes = (() => {
   }
   // 接入扩展
   function snapshot(frame:Frame,render:LabelRenderer) {
-    return {...EChartsHtmlLabel.htmlLabel({htmlFormatter:render,htmlCache:'auto'}),
+    return {...EChartsHtmlLabel.htmlLabel({htmlFormatter:render,htmlCache:'auto',htmlPlaceholder:'previous'}),
       renderMode:frame.html?'html' as const:'native' as const};
   }
 
@@ -229,7 +229,8 @@ const scenes = (() => {
       return d.company?d.name+'  '+d.company+'\n'+d.price+'   '+signed(d.pct)+'\n模拟市值  '+d.value+' 十亿美元'
         :d.name+'  '+signed(d.pct);
     }},series:[{
-      type:'treemap',data,top:40,bottom:small?6:12,left:small?5:12,right:small?5:12,
+      type:'treemap',animation:!reducedMotion.matches,animationDurationUpdate:620,
+      animationEasing:'cubicInOut',data,top:40,bottom:small?6:12,left:small?5:12,right:small?5:12,
       nodeClick:false,roam:false,visibleMin:0,breadcrumb:{show:false},
       levels:[{upperLabel:{show:false},itemStyle:{borderWidth:0,gapWidth:4,borderColor:backgrounds.stocks}},
         {itemStyle:{borderWidth:3,gapWidth:3,borderColor:'#1a293e'}}],
@@ -337,7 +338,7 @@ const scenes = (() => {
     if (id==='avoidance') return avoidance.option(html);
     const width=chart.getWidth(),height=chart.getHeight();
     const scene={people,stocks,kpi}[id]({width,height,small:narrow(width),html,batch,focus});
-    return {...scene,animation:false,htmlLabels:{pixelRatio:3}};
+    return {...scene,htmlLabels:{pixelRatio:3}};
   }
   return {info,backgrounds,option,narrow};
 })();

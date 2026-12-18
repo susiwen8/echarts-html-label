@@ -21,7 +21,9 @@ function active() {
 
 const mode = el('htmlMode') as HTMLSelectElement;
 mode.onchange=()=>void update();
-async function update() {
+async function update(edit = false) {
+  const save = el('save') as HTMLButtonElement;
+  save.disabled = true;
   const htmlMode = mode.value as import('echarts-html-label').HtmlMode;
   const job = ++revision;
   const framework = active();
@@ -31,18 +33,19 @@ async function update() {
   const value = {type:'value', min:0, max:1000} as const;
   const native = {show:true, position:narrow ? 'right' as const : 'top' as const, formatter:'{c}'};
   const option: EChartsOption = {
-    animation: false,
+    animation: edit && !matchMedia('(prefers-reduced-motion: reduce)').matches,
+    animationDuration: 0, animationDurationUpdate: 520, animationEasingUpdate: 'cubicInOut' as const,
     grid: {left:52, top:48, bottom:44, right:narrow ? 86 : 30},
     xAxis: narrow ? value : city,
     yAxis: narrow ? city : value,
     series: [{
-      type:'bar', data, barMaxWidth:46,
+      id:'cities', type:'bar', data:data.slice(), barMaxWidth:46,
       itemStyle:{color, borderRadius:5},
       label: declarative ? htmlLabel({
         ...native,
         htmlMode, htmlFormatter: renderers[framework],
         htmlCache: 'auto',
-        htmlPlaceholder: 'hidden'
+        htmlPlaceholder: edit ? 'previous' : 'hidden'
       }) : native
     }]
   };
@@ -52,17 +55,22 @@ async function update() {
   }
   el('stats').textContent = '';
   el('status').textContent = '正在绘制…';
+  el('status').dataset.mode='pending';
   const start = performance.now();
   let result;
   if (declarative) {
-    chart.setOption(option, {notMerge:true});
+    chart.setOption(option, {notMerge:!edit});
     result = await whenHtmlLabelsReady(chart);
   } else {
     result = await labels.setOption(option, {
       htmlMode, render: renderers[framework], cache:'auto'
-    }, {notMerge:true});
+    }, {notMerge:!edit});
+  }
+  while (edit && job === revision && !chart.getZr().animation.isFinished()) {
+    await new Promise(requestAnimationFrame);
   }
   if (job !== revision) return;
+  save.disabled = false;
   el('status').dataset.mode = result.mode;
   el('status').textContent = result.mode === 'html' ? 'HTML-in-Canvas' : '原生标签';
   el('stats').textContent = (result.live ? 'Live DOM '+result.live+' · ' : '')+'新绘制 '+result.rendered+' · 复用 '+result.reused
@@ -83,7 +91,7 @@ for (const id of ['declarative','imperative']) {
   };
 }
 el('again').onclick = () => { void update(); };
-el('change').onclick = () => { data[0] = data[0]===721 ? 854 : 721; void update(); };
+el('change').onclick = () => { data[0] = data[0]===721 ? 854 : 721; void update(true); };
 el('save').onclick = async () => {
   if (declarative) await whenHtmlLabelsReady(chart);
   else await labels.whenReady();

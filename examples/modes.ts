@@ -24,20 +24,21 @@
       item.onclick = () => {
         data[i] = data[i] === 100 ? 1 : data[i]+1;
         get('events').textContent = 'DOM click × '+(++changes);
-        void render();
+        void render(true);
       };
     }
     return item;
   }
 
-  async function render() {
+  async function render(edit = false) {
     const job = ++revision;
     const mode:Mode = modes.find(v=>'#'+v===location.hash) ?? 'auto';
     for (const m of modes) get(m).setAttribute('aria-pressed', String(mode===m));
     const save = get('save') as HTMLButtonElement;
     save.disabled = true;
     plot.setOption({
-      animation:false,
+      animation:edit && !matchMedia('(prefers-reduced-motion: reduce)').matches,
+      animationDuration:0,animationDurationUpdate:280,animationEasingUpdate:'cubicInOut',
       aria:{enabled:true,label:{description:'Regional scores'}},
       grid:{top:64,left:45,right:18,bottom:42},
       xAxis:{type:'category',data:names,axisTick:{show:false}},
@@ -52,6 +53,9 @@
       }]
     });
     const result = await EChartsHtmlLabel.whenHtmlLabelsReady(plot);
+    while (edit && job===revision && !plot.getZr().animation.isFinished()) {
+      await new Promise(requestAnimationFrame);
+    }
     if (job!==revision) return;
     const live=result.live ?? 0;
     get('stats').textContent='Live DOM '+live+'  ·  Snapshot '+(result.rendered+result.reused-live);

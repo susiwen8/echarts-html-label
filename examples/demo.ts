@@ -121,7 +121,7 @@ const barTile: LabelRenderer = ({ data, state }) => {
 // 交互图配置
 function interactiveOption(items: Channel[]): EChartsOption {
   return {
-    animation: false, backgroundColor: '#fff',
+    backgroundColor: '#fff',
     grid: { top: 64, bottom: 80, left: compact ? 42 : 72, right: compact ? 28 : 62, outerBoundsMode: 'none' },
     xAxis: {
       type: 'value', min: 3000, max: 24000, splitNumber: compact ? 4 : 7,
@@ -182,7 +182,7 @@ function componentOption(items: Channel[]): EChartsOption {
   const peak = items.reduce((a, b) => a.users > b.users ? a : b);
   const total = items.reduce((n, item) => n + item.users, 0);
   return {
-    animation: false, backgroundColor: '#fff',
+    backgroundColor: '#fff',
     title: {
       text: total.toLocaleString('en-US') + ' 人', subtext: '渠道合计',
       left: compact ? 10 : 26, top: 2, itemGap: 3,
@@ -244,7 +244,7 @@ function makeOption(type: ChartType, items: Channel[]): EChartsOption {
     label: nativeLabel(type, item, index),
     itemStyle: { color: item.color }
   }));
-  const option: EChartsOption = { animation: false, backgroundColor: '#fff' };
+  const option: EChartsOption = { backgroundColor: '#fff' };
   const valueAxis = {
     type: 'value' as const, axisLabel: { color: '#6c7690', margin: 12 },
     splitLine: { lineStyle: { color: '#e4e8f2', type: 'dashed' as const } }
@@ -297,7 +297,7 @@ function makeOption(type: ChartType, items: Channel[]): EChartsOption {
     const radius = Math.max(42, Math.min(chart.getHeight() * .39, chart.getWidth() / 2 - 100));
     const total = items.reduce((sum, item) => sum + item.users, 0);
     option.series = [{
-      type: 'pie', data, radius: [radius * .66, radius],
+      type: 'pie', animationTypeUpdate: 'transition', animationDurationUpdate: 620, data, radius: [radius * .66, radius],
       label: { position: 'outside' },
       itemStyle: { borderWidth: 3, borderColor: '#fff', borderRadius: 6 },
       labelLine: { length: compact ? 9 : 22, length2: compact ? 6 : 24 }
@@ -554,15 +554,30 @@ chart.on('click', 'series.graph', p => {
   }
 });
 
-async function renderExample(type: ExampleId, patch: boolean) {
+// Preserve the existing series only for a data edit. Switching examples,
+// changing label engines or resizing can change the entire coordinate system.
+type UpdateKind = 'reset' | 'data' | 'patch' | 'zoom';
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+function transitions(type: ExampleId) {
+  return {
+    animation: !reducedMotion.matches && !isSeries(type) && type !== 'people' && type !== 'avoidance',
+    animationDuration: 0,
+    animationDurationUpdate: 620,
+    animationEasingUpdate: 'cubicInOut' as const
+  };
+}
+
+async function renderExample(type: ExampleId, kind: UpdateKind) {
+  const opts = {notMerge: kind === 'reset'};
+  const motion = transitions(type);
   if (isSeries(type) || isScene(type)) {
     // Release tick observers and pending controller jobs.
     labels?.dispose();
     labels = undefined;
     const option = isScene(type)
       ? scenes.option(type, chart, html && supported, sceneBatch[type], focusedPerson)
-      : {...seriesExamples.option(type), animation: false, color: seriesExamples.colors};
-    chart.setOption(option, {notMerge: true});
+      : {...seriesExamples.option(type), color: seriesExamples.colors};
+    chart.setOption({...option, ...motion}, opts);
     return EChartsHtmlLabel.whenHtmlLabelsReady(chart);
   }
   const items = makeChannels(type);
@@ -570,12 +585,12 @@ async function renderExample(type: ExampleId, patch: boolean) {
     d => d.name + ' ' + d.users + ' 人，' + (type === 'components' ? '目标 700 人' : type === 'bar' ? '环比 ' + d.change
       : type === 'pie' ? '占比 ' + d.percent : '访问 ' + d.visits + ' 人，转化率 ' + d.percent)
   ).join('。'));
-  const option = makeOption(type, items);
+  const option = {...makeOption(type, items), ...motion};
   if (type === 'components') {
     labels?.dispose();
     labels = undefined;
     const htmlLabels = { pixelRatio: 3, rules: html ? componentRules : [] };
-    chart.setOption({ ...option, htmlLabels }, { notMerge: true });
+    chart.setOption({ ...option, htmlLabels }, opts);
     return EChartsHtmlLabel.whenHtmlLabelsReady(chart);
   }
   labels ??= createHtmlLabels(chart, {pixelRatio: 3});
@@ -591,14 +606,14 @@ async function renderExample(type: ExampleId, patch: boolean) {
     key: ({ dataIndex }) => [type, batch, dataIndex, compact, innerWidth <= 420].join('/'),
     render: ({ dataIndex }) => tile(type, items[dataIndex])
   };
-  return patch && type === 'bar'
+  return kind === 'patch' && type === 'bar' && chart.getOption().animation === motion.animation
     ? await labels.updateData([{ datasetIndex: 0, dataIndex: 0, data: row(items[0]) }])
-    : await labels.setOption(option, html ? rule : [], { notMerge: true });
+    : await labels.setOption(option, html ? rule : [], opts);
 }
 
-avoidance.bind(chart, zoom => void update(false, zoom));
+avoidance.bind(chart, zoom => void update(zoom ? 'zoom' : 'reset'));
 
-async function update(patch = false, zoom = false) {
+async function update(kind: UpdateKind = 'reset') {
   const job = ++revision;
   const type = currentChart();
   const [,title, unit] = catalog[type];
@@ -635,7 +650,14 @@ async function update(patch = false, zoom = false) {
   $('status').textContent = '正在绘制…';
   $('stats').textContent = '';
   try {
-    const result = zoom && type === 'avoidance' ? await EChartsHtmlLabel.whenHtmlLabelsReady(chart) : await renderExample(type,patch);
+    const result = kind === 'zoom' && type === 'avoidance' ? await EChartsHtmlLabel.whenHtmlLabelsReady(chart) : await renderExample(type,kind);
+    // HTML can be ready before the last geometry frame. Keep PNG export
+    // disabled until that frame, without blocking another data edit.
+    if (kind === 'patch' || kind === 'data') {
+      while (job === revision && !chart.getZr().animation.isFinished()) {
+        await new Promise(requestAnimationFrame);
+      }
+    }
     if (job !== revision || result.mode === 'cancelled') return;
     const empty = type === 'avoidance' && html && supported && result.reason === 'empty';
     const active = result.mode === 'html' || empty;
@@ -672,12 +694,12 @@ button('cssMode').disabled = !supported;
 button('cssMode').onclick = () => { html = true; update(); };
 button('richMode').onclick = () => { html = false; update(); };
 button('again').onclick = () => update();
-button('patch').onclick = () => { changeFirst = !changeFirst; update(true); };
+button('patch').onclick = () => { changeFirst = !changeFirst; update('patch'); };
 button('change').onclick = () => {
   const type = currentChart();
   if (isScene(type)) sceneBatch[type] = 1 - sceneBatch[type];
   else { batch = 1 - batch; changeFirst = false; }
-  update();
+  update('data');
 };
 button('save').onclick = async () => {
   const job = revision;
