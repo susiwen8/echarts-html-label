@@ -422,3 +422,32 @@ h2 { font-size: 18px; font-weight: 650 }
   .station-summary b { font-size:15px }
   .catalog #chart[data-scene="avoidance"] { height:370px }
 }
+
+header .row, header nav { flex-wrap:wrap }
+header .row { padding-block:10px }
+header nav .language { color:var(--accent); border:1px solid #d9deeb; border-radius:8px; padding:4px 10px }
+:lang(en) #examples a { padding-inline:6px; font-size:13px }
+:lang(en) #examples span { letter-spacing:0; padding-inline:6px }
+:lang(en) .cast-card strong { font-size:12px; letter-spacing:0; white-space:normal }
+:lang(en) .cast-card.small strong { font-size:10px; line-height:1.05 }
+:lang(en) .cast-card.small span { font-size:9px; margin-top:2px }
+:lang(en) .cast-card.small svg { width:38px; height:38px }
+:lang(en) .cast-card svg { flex-shrink:0 }
+:lang(en) .metric-card strong { font-size:18px }
+:lang(en) .metrics, :lang(en) .metrics > div, :lang(en) #shortcuts, :lang(en) .notes { flex-wrap:wrap }
+:lang(en) .intro p { max-width:640px }
+@media(max-width:980px) {
+  header nav { gap:12px }
+  :lang(en) .intro { flex-wrap:wrap }
+}
+@media(max-width:720px) {
+  header .row { gap:7px }
+  header nav { width:100%; justify-content:space-between; gap:7px; font-size:12px }
+  header nav a:first-child:not(.repo) { display:flex }
+  :lang(en) #examples { grid-template-columns:repeat(6,minmax(0,1fr)) }
+  :lang(en) #examples a { grid-column:span 2; font-size:12px; padding-inline:0 }
+  :lang(en) #examples a[data-scene] { grid-column:span 3 }
+  :lang(en) .caption { flex-wrap:wrap }
+  :lang(en) .metric-card { font-size:11px }
+  :lang(en) .metrics button { padding-inline:8px }
+}

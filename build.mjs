@@ -24,15 +24,18 @@ for (const name of ['vue','react','svelte']) {
   copyFileSync('dist/'+name+'.d.ts','dist/'+name+'.d.cts');
 }
 
-// Compile the example against the freshly built public declarations.
-execFileSync(process.execPath, [require.resolve('typescript/bin/tsc'), '-p', 'examples/tsconfig.json'], {stdio:'inherit'});
+await import('./build-english.mjs');
+for (const dir of ['examples/', 'examples/en/']) {
+  // Compile the example against the freshly built public declarations.
+  execFileSync(process.execPath, [require.resolve('typescript/bin/tsc'), '-p', dir + 'tsconfig.json'], {stdio:'inherit'});
 
-// Bundle the actual example files as text so the viewer also works over file://.
-const files = {};
-for (const name of ['demo.ts', 'demo.js', 'scenes.ts', 'scenes.js', 'avoidance.ts', 'avoidance.js', 'demo.css', 'benchmark.ts', 'benchmark.js']) {
-  files[name] = readFileSync('examples/' + name, 'utf8');
+  // Bundle the actual example files as text so the viewer also works over file://.
+  const files = {};
+  for (const name of ['demo.ts', 'demo.js', 'scenes.ts', 'scenes.js', 'avoidance.ts', 'avoidance.js', 'demo.css', 'benchmark.ts', 'benchmark.js']) {
+    files[name] = readFileSync(dir + name, 'utf8');
+  }
+  writeFileSync(dir + 'source-files.js', 'const exampleSources = ' + JSON.stringify(files) + ';\n');
+
+  execFileSync(process.execPath, [require.resolve('typescript/bin/tsc'), '-p', dir + 'frameworks/tsconfig.json'], {stdio:'inherit'});
 }
-writeFileSync('examples/source-files.js', 'const exampleSources = ' + JSON.stringify(files) + ';\n');
-
-execFileSync(process.execPath, [require.resolve('typescript/bin/tsc'), '-p', 'examples/frameworks/tsconfig.json'], {stdio:'inherit'});
 await import('./build-frameworks.mjs');

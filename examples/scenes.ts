@@ -268,10 +268,13 @@ const scenes = (() => {
         value:[gap+size/2+(i%columns)*(size+gap),gap+cardH/2+Math.floor(i/columns)*(cardH+gap)]};
     }
     const visits=sum(now.visits), sales=sum(now.sales);
+    const compactNumber = new Intl.NumberFormat(document.documentElement.lang, {
+      notation:'compact', maximumFractionDigits:2
+    });
     const cards=[
-      metric('销售额','¥'+sales+' 万',now.sales,sales/sum(prev.sales),0),
+      metric('销售额','¥'+compactNumber.format(sales*10000),now.sales,sales/sum(prev.sales),0),
       metric('订单数',total.toLocaleString('en-US'),now.orders,total/sum(prev.orders),1),
-      metric('访客量',(visits/10).toFixed(1)+' 万',now.visits,visits/sum(prev.visits),2),
+      metric('访客量',compactNumber.format(visits*1000),now.visits,visits/sum(prev.visits),2),
       metric('转化率',(total/visits/10).toFixed(2)+'%',now.orders.map((v,i)=>v/now.visits[i]),
         (total/visits)/(sum(prev.orders)/sum(prev.visits)),3)
     ];

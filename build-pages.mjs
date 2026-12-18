@@ -1,48 +1,43 @@
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, resolve } from 'node:path';
 
-// Keep the examples directly runnable from a checkout. Only publish the
-// demo and its browser dependencies, with paths relative to the Pages site.
-const assets = {
-  '../node_modules/echarts/dist/echarts.min.js': 'echarts.min.js',
-  '../dist/echarts-html-label.global.js': 'echarts-html-label.global.js',
-  'icon.svg': 'icon.svg',
-  'demo.css': 'demo.css',
-  'avoidance.js': 'avoidance.js',
-  'scenes.js': 'scenes.js',
-  'demo.js': 'demo.js',
-  'source-files.js': 'source-files.js',
-  'source-viewer.js': 'source-viewer.js'
-};
-mkdirSync('_site', { recursive: true });
-let html = readFileSync('examples/index.html', 'utf8');
-for (const [src, dest] of Object.entries(assets)) {
-  if (!html.includes('"' + src + '"')) throw new Error('Missing example asset: ' + src);
-  copyFileSync('examples/' + src, '_site/' + dest);
-  html = html.replace('"' + src + '"', '"' + dest + '"');
+// Keep vendor bundles at the site root. Each locale has its own compiled
+// examples, source viewer content and relative links for project Pages.
+const shared = [
+  'node_modules/echarts/dist/echarts.min.js', 'dist/echarts-html-label.global.js',
+  'dist/viewport.global.js', 'dist/templates.global.js', 'examples/icon.svg', 'examples/language.js'
+];
+mkdirSync('_site', {recursive:true});
+for (const path of shared) copyFileSync(path, '_site/' + basename(path));
+
+for (const locale of ['', 'en/']) {
+  const src = 'examples/' + locale;
+  const dest = '_site/' + locale;
+  mkdirSync(dest, {recursive:true});
+  const pages = ['index.html','benchmark.html','frameworks.html','series.html'];
+  for (const name of pages) {
+    const html = readFileSync(src + name, 'utf8');
+    const root = locale ? '../' : '';
+    const page = html.replaceAll('src="' + root + '../node_modules/echarts/dist/', 'src="' + root)
+      .replaceAll('src="' + root + '../dist/', 'src="' + root);
+    writeFileSync(dest + name, page);
+  }
+  for (const file of ['demo.css', 'source-files.js', 'source-viewer.js', 'frameworks.js', 'framework-sources.js',
+    'demo.ts', 'demo.js', 'scenes.ts', 'scenes.js', 'avoidance.ts', 'avoidance.js', 'benchmark.ts', 'benchmark.js']) {
+    copyFileSync(src + file, dest + file);
+  }
+  for (const name of pages) {
+    const page = readFileSync(dest + name, 'utf8');
+    for (const [, link] of page.matchAll(/(?:src|href)="([^"#?]+)/g)) {
+      if (!link.startsWith('https:') && !existsSync(resolve(dest, link))) {
+        throw new Error('Missing site asset in ' + dest + name + ': ' + link);
+      }
+    }
+  }
 }
-writeFileSync('_site/index.html', html);
-copyFileSync('examples/avoidance.ts', '_site/avoidance.ts');
-copyFileSync('examples/scenes.ts', '_site/scenes.ts');
-copyFileSync('examples/demo.ts', '_site/demo.ts');
-let bench = readFileSync('examples/benchmark.html', 'utf8');
-for (const file of ['viewport.global.js','templates.global.js']) {
-  copyFileSync('dist/'+file, '_site/'+file);
-  bench = bench.replace('../dist/'+file, file);
-}
-for (const [src, dest] of Object.entries(assets)) bench = bench.replace('"'+src+'"','"'+dest+'"');
-for (const file of ['benchmark.ts','benchmark.js']) copyFileSync('examples/'+file,'_site/'+file);
-writeFileSync('_site/benchmark.html',bench);
 copyFileSync('LICENSE', '_site/LICENSE');
 copyFileSync('node_modules/echarts/LICENSE', '_site/echarts-LICENSE');
 copyFileSync('node_modules/echarts/NOTICE', '_site/echarts-NOTICE');
-
-const frameworks = readFileSync('examples/frameworks.html','utf8')
-  .replace('../node_modules/echarts/dist/echarts.min.js','echarts.min.js');
-writeFileSync('_site/frameworks.html',frameworks);
-for (const file of ['frameworks.js','framework-sources.js']) copyFileSync('examples/'+file,'_site/'+file);
 for (const lib of ['react','react-dom','scheduler','vue','svelte']) {
   copyFileSync('node_modules/'+lib+'/LICENSE'+(lib==='svelte'?'.md':''),'_site/'+lib+'-LICENSE');
 }
-
-// Keep existing bookmarks without shipping a second gallery.
-copyFileSync('examples/series.html', '_site/series.html');
